@@ -1,9 +1,9 @@
 // src/brand-card.js
 // ==================
-// CoinEasy 브랜드 v2 카드 렌더러
+// CoinEasy 브랜드 v3 카드 렌더러 (2026.11 Brand GuideBook + #F7931A Bitcoin Orange)
 // 벤더링된 coineasy_brand/templates/korea_card.html.j2 (card_type='digest')를
-// nunjucks로 렌더 → headless chromium(puppeteer-core)으로 PNG 캡처.
-// 기존 figma-banner/canvas-banner 렌더러는 무수정 보존 — 이 모듈 실패 시 호출부가 폴백.
+// nunjucks로 렌더 → headless chromium(puppeteer-core)으로 1080×1350 PNG 캡처.
+// 기존 figma-banner/canvas-banner 렌더러 및 kimchi 등 레거시 브랜치는 무수정 보존.
 
 import { existsSync } from 'fs';
 import { readFile, writeFile, mkdir, rm } from 'fs/promises';
@@ -11,9 +11,9 @@ import path from 'path';
 import os from 'os';
 import { fileURLToPath, pathToFileURL } from 'url';
 import nunjucks from 'nunjucks';
-import { generateDailyQuote } from './figma-daily/generateQuote.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const MINUS = '−'; // U+2212 true minus sign (Brand GuideBook B2)
 
 // ─── 경로 해석 ─────────────────────────────────────────
 // 프로덕션(/app)에서는 Dockerfile이 coineasy_brand를 /app/coineasy_brand로 복사.
@@ -31,6 +31,19 @@ export function resolveBrandDir() {
   return null;
 }
 
+function resolveCoinLogoFile(symbol, brandDir) {
+  if (!symbol || symbol === '--' || !brandDir) return null;
+  const safe = String(symbol).toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!safe) return null;
+  const fname = `${safe}.png`;
+  return existsSync(path.join(brandDir, 'assets', 'coins', fname)) ? fname : null;
+}
+
+function coinMonogram(symbol) {
+  const clean = String(symbol || '--').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return (clean || '--').slice(0, 4);
+}
+
 // 시스템 chromium 경로 (로컬 개발 폴백). 프로덕션은 아래 @sparticuz/chromium 사용.
 function resolveChromium() {
   const candidates = [
@@ -38,6 +51,7 @@ function resolveChromium() {
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
     '/opt/pw-browsers/chromium',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ].filter(Boolean);
   for (const c of candidates) {
     if (existsSync(c)) return c;
@@ -55,10 +69,6 @@ const LOCAL_CHROMIUM_ARGS = [
   '--font-render-hinting=none',
 ];
 
-// launch 설정 해석. 우선순위:
-//  1) COINEASY_CHROMIUM_PATH (명시적 오버라이드, 로컬/수동)
-//  2) @sparticuz/chromium (제약 컨테이너용 번들 바이너리 + 튜닝된 인자 — 프로덕션)
-//  3) 시스템 chromium (로컬 개발)
 async function resolveLaunch() {
   const override = process.env.COINEASY_CHROMIUM_PATH;
   if (override && existsSync(override)) {
@@ -92,10 +102,11 @@ function fmtPrice(v) {
   return `$${n.toFixed(4)}`;
 }
 
-function fmtPct(v) {
+export function fmtPct(v) {
   const n = parseFloat(v);
   if (isNaN(n)) return '+0.00%';
-  return `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
+  if (n === 0) return '+0.00%';
+  return `${n > 0 ? '+' : MINUS}${Math.abs(n).toFixed(2)}%`;
 }
 
 function pctState(v) {
@@ -104,7 +115,28 @@ function pctState(v) {
   return n > 0 ? 'up' : 'down';
 }
 
-// F&G 게이지 바늘 좌표 (R2C.md 계약: ang=radians(180-value*1.8))
+export function fmtEtfFlow(flowM, kr) {
+  const n = parseFloat(flowM);
+  if (isNaN(n)) return '--';
+  const sign = n > 0 ? '+' : n < 0 ? MINUS : '';
+  const absM = Math.abs(n);
+  if (!kr) {
+    return n === 0 ? '$0.0M' : `${sign}$${absM.toFixed(1)}M`;
+  }
+  const manUsd = Math.round(absM * 100); // 1M USD = 100만 달러
+  if (manUsd === 0) return '0달러';
+  const eok = Math.floor(manUsd / 10000);
+  const remMan = manUsd % 10000;
+  if (eok > 0 && remMan > 0) {
+    return `${sign}${eok.toLocaleString('en-US')}억 ${remMan.toLocaleString('en-US')}만 달러`;
+  }
+  if (eok > 0) {
+    return `${sign}${eok.toLocaleString('en-US')}억 달러`;
+  }
+  return `${sign}${remMan.toLocaleString('en-US')}만 달러`;
+}
+
+// F&G 게이지 바늘 좌표 (레거시 analysis 카드 하위호환 유지)
 export function fngNeedle(value) {
   const v = Math.max(0, Math.min(100, parseFloat(value) || 0));
   const ang = (Math.PI / 180) * (180 - v * 1.8);
@@ -122,20 +154,54 @@ const FNG_LABEL_KO = {
   'extreme greed': '극단적 탐욕',
 };
 
+const FNG_LABEL_EN = {
+  'extreme fear': 'Extreme fear',
+  'fear': 'Fear',
+  'neutral': 'Neutral',
+  'greed': 'Greed',
+  'extreme greed': 'Extreme greed',
+};
+
 function fngLabelKo(label) {
   return FNG_LABEL_KO[String(label || '').toLowerCase()] || label || '--';
 }
+
+function fngLabelEn(label) {
+  return FNG_LABEL_EN[String(label || '').toLowerCase()] || label || '--';
+}
+
+const MAJOR_NAMES_KO = {
+  BTC: '비트코인',
+  ETH: '이더리움',
+  SOL: '솔라나',
+  XRP: '엑스알피',
+  SUI: '수이',
+};
+
+const MAJOR_NAMES_EN = {
+  BTC: 'Bitcoin',
+  ETH: 'Ethereum',
+  SOL: 'Solana',
+  XRP: 'XRP',
+  SUI: 'Sui',
+};
 
 const WEEKDAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
 const WEEKDAY_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTH_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-function kstNow() {
-  return new Date(Date.now() + 9 * 60 * 60 * 1000);
+function toKstDate(timestamp) {
+  const base = timestamp ? new Date(timestamp) : new Date();
+  const ms = isNaN(base.getTime()) ? Date.now() : base.getTime();
+  return new Date(ms + 9 * 60 * 60 * 1000);
 }
 
-export function digestDateLabel(lang, session) {
-  const kst = kstNow();
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+export function digestDateLabel(lang, session, timestamp) {
+  const kst = toKstDate(timestamp);
   const m = kst.getUTCMonth();
   const d = kst.getUTCDate();
   const w = kst.getUTCDay();
@@ -146,18 +212,33 @@ export function digestDateLabel(lang, session) {
   return `${m + 1}월 ${d}일 (${WEEKDAY_KO[w]}) ${isMorning ? '아침' : '저녁'}`;
 }
 
+function formatObservedTime(kr, timestamp) {
+  const kst = toKstDate(timestamp);
+  const y = kst.getUTCFullYear();
+  const m = kst.getUTCMonth();
+  const d = kst.getUTCDate();
+  const w = kst.getUTCDay();
+  const hh = pad2(kst.getUTCHours());
+  const mm = pad2(kst.getUTCMinutes());
+  if (kr) {
+    return {
+      full: `${y}.${pad2(m + 1)}.${pad2(d)} (${WEEKDAY_KO[w]}) ${hh}:${mm}`,
+      short: `${pad2(m + 1)}/${pad2(d)} ${hh}:${mm} KST`,
+    };
+  }
+  return {
+    full: `${MONTH_EN[m]} ${d}, ${y} · ${hh}:${mm}`,
+    short: `${MONTH_EN[m]} ${d}, ${hh}:${mm} KST`,
+  };
+}
+
 function findCoin(data, symbol) {
   if (!data?.market || !Array.isArray(data.market)) return null;
-  return data.market.find(c => c.symbol === symbol) || null;
+  const upper = String(symbol || '').toUpperCase();
+  return data.market.find(c => String(c.symbol || '').toUpperCase() === upper) || null;
 }
 
-function getDefiItems(data) {
-  const defi = data?.defi || {};
-  const items = [defi.topByTVL?.[0], defi.topGainers?.[0], defi.topLosers?.[0]].filter(Boolean);
-  return items.slice(0, 3);
-}
-
-// 데이터 기반 인용구/인사이트 폴백 (LLM 불가/EN 카드용 — LLM 로직 무수정 원칙)
+// 데이터 기반 인사이트 폴백 (외부 호출부 하위호환 유지)
 export function buildDataInsight(data, lang) {
   const fg = parseInt(data?.fearGreed?.value ?? 50, 10);
   const btc = findCoin(data, 'BTC');
@@ -172,14 +253,121 @@ export function buildDataInsight(data, lang) {
   return { text: '시장은 공포 속에서 기회를 만든다', author: '코인이지' };
 }
 
-// ─── digest 컨텍스트 빌더 ──────────────────────────────
-export function buildDigestCtx(data, session, lang, quote) {
+function buildHeroCopy(data, kr) {
+  const btc = findCoin(data, 'BTC');
+  const fgVal = parseInt(data?.fearGreed?.value ?? 50, 10);
+  const premium = parseFloat(data?.kimchi?.premium ?? 0);
+  const hasKimchi = !isNaN(parseFloat(data?.kimchi?.premium));
+
+  if (!btc) {
+    return {
+      headline: kr ? '글로벌 주요 코인 시황 및 국내 수급 점검' : 'Daily crypto market & Korea flow check',
+      subtitle: kr
+        ? '주요 5개 코인의 24시간 변동률과 국내외 가격 차이를 한눈에 정리했어요.'
+        : 'Tracking 24h moves across top five assets and South Korean spot flows.',
+      enSub: kr ? 'Daily snapshot of major crypto prices, sentiment, and Korea spot flows.' : '',
+    };
+  }
+
+  const priceStr = fmtPrice(btc.price);
+  const btcChg = parseFloat(btc.change24h ?? 0);
+
+  let headline;
+  if (btcChg <= -0.3) {
+    if (fgVal <= 24) {
+      headline = kr ? `비트코인 ${priceStr}, 극단적 공포 속 하락` : `Bitcoin slips to ${priceStr} in extreme fear`;
+    } else if (fgVal <= 44) {
+      headline = kr ? `비트코인 ${priceStr}, 공포 심리 속 약세` : `Bitcoin dips to ${priceStr} amid market fear`;
+    } else if (fgVal >= 56) {
+      headline = kr ? `비트코인 ${priceStr}, 탐욕 구간 속 숨고르기` : `Bitcoin pulls back to ${priceStr} despite greed`;
+    } else {
+      headline = kr ? `비트코인 ${priceStr}, 24시간 전 대비 하락` : `Bitcoin eases to ${priceStr} over 24 hours`;
+    }
+  } else if (btcChg >= 0.3) {
+    if (fgVal <= 24) {
+      headline = kr ? `비트코인 ${priceStr}, 극단적 공포 속 반등` : `Bitcoin rebounds to ${priceStr} in extreme fear`;
+    } else if (fgVal <= 44) {
+      headline = kr ? `비트코인 ${priceStr}, 경계 심리 속 상승` : `Bitcoin climbs to ${priceStr} despite fear`;
+    } else if (fgVal >= 75) {
+      headline = kr ? `비트코인 ${priceStr}, 극단적 탐욕 속 강세` : `Bitcoin rallies to ${priceStr} in extreme greed`;
+    } else if (fgVal >= 56) {
+      headline = kr ? `비트코인 ${priceStr}, 매수 심리 속 상승` : `Bitcoin advances to ${priceStr} as greed builds`;
+    } else {
+      headline = kr ? `비트코인 ${priceStr}, 24시간 전 대비 상승` : `Bitcoin rises to ${priceStr} over 24 hours`;
+    }
+  } else {
+    headline = kr ? `비트코인 ${priceStr}, 보합권에서 방향 탐색` : `Bitcoin holds near ${priceStr} in tight range`;
+  }
+
+  const majors = ['BTC', 'ETH', 'SOL', 'XRP', 'SUI'].map(s => findCoin(data, s)).filter(Boolean);
+  const upCount = majors.filter(c => parseFloat(c.change24h) > 0).length;
+  const downCount = majors.filter(c => parseFloat(c.change24h) < 0).length;
+
+  let kimchiKo = '국내외 가격 차이는 거의 없어요.';
+  let kimchiEn = 'Korea traded in line with global prices.';
+  if (hasKimchi && premium > 0.5) {
+    kimchiKo = `국내 가격은 해외보다 ${fmtPct(premium)} 높아요.`;
+    kimchiEn = `Korea traded at a ${fmtPct(premium)} premium to global prices.`;
+  } else if (hasKimchi && premium < -0.5) {
+    kimchiKo = `국내 가격은 해외보다 ${Math.abs(premium).toFixed(2)}% 낮아요.`;
+    kimchiEn = `Korea traded at a ${Math.abs(premium).toFixed(2)}% discount to global prices.`;
+  }
+
+  let subtitle;
+  if (majors.length === 5 && downCount === 5) {
+    subtitle = kr
+      ? `주요 코인 5종이 24시간 동안 나란히 내렸고, ${kimchiKo}`
+      : `All five major assets fell over 24h while ${kimchiEn}`;
+  } else if (majors.length === 5 && upCount === 5) {
+    subtitle = kr
+      ? `주요 코인 5종이 24시간 동안 나란히 올랐고, ${kimchiKo}`
+      : `All five major assets rose over 24h while ${kimchiEn}`;
+  } else {
+    subtitle = kr
+      ? `주요 코인 5종 중 ${upCount}종 상승·${downCount}종 하락으로 엇갈렸고, ${kimchiKo}`
+      : `Major assets traded mixed (${upCount} up, ${downCount} down) while ${kimchiEn}`;
+  }
+
+  let enSub = '';
+  if (kr) {
+    const verb = btcChg < 0 ? 'falls' : btcChg > 0 ? 'gains' : 'holds';
+    const kPhrase = !hasKimchi || Math.abs(premium) <= 0.5
+      ? `Korea premium stays flat at ${fmtPct(hasKimchi ? premium : 0)}`
+      : premium > 0.5
+        ? `Korea premium stands at ${fmtPct(premium)}`
+        : `Korea discount stands at ${fmtPct(premium)}`;
+    enSub = `Bitcoin ${verb} ${Math.abs(btcChg).toFixed(2)}% over 24h as ${kPhrase}.`;
+  }
+
+  return { headline, subtitle, enSub };
+}
+
+// ─── digest v3 컨텍스트 빌더 ───────────────────────────
+export function buildDigestCtx(data, session, lang, _quote) {
   const kr = lang !== 'en';
+  const brandDir = resolveBrandDir();
   const btc = findCoin(data, 'BTC');
   const kimchi = data?.kimchi;
   const fg = data?.fearGreed;
-  const premium = parseFloat(kimchi?.premium ?? 0);
-  const needle = fngNeedle(fg?.value ?? 50);
+  const hasKimchi = !isNaN(parseFloat(kimchi?.premium));
+  const premium = hasKimchi ? parseFloat(kimchi.premium) : 0;
+  const fgNum = parseInt(fg?.value ?? 50, 10);
+  const hasFg = fg?.value != null && !isNaN(fgNum);
+  const needle = fngNeedle(hasFg ? fgNum : 50);
+
+  const majorSymbols = ['BTC', 'ETH', 'SOL', 'XRP', 'SUI'];
+  const majorRows = majorSymbols.map(sym => {
+    const c = findCoin(data, sym);
+    return {
+      symbol: sym,
+      name: kr ? MAJOR_NAMES_KO[sym] : (c?.name || MAJOR_NAMES_EN[sym]),
+      logo_file: resolveCoinLogoFile(sym, brandDir),
+      monogram: coinMonogram(sym),
+      price: c ? fmtPrice(c.price) : '$--',
+      chg: c ? fmtPct(c.change24h) : '--',
+      state: c ? pctState(c.change24h) : 'flat',
+    };
+  });
 
   const altStats = ['ETH', 'SOL', 'SUI', 'XRP'].map(sym => {
     const c = findCoin(data, sym);
@@ -191,65 +379,204 @@ export function buildDigestCtx(data, session, lang, quote) {
     };
   });
 
-  const defiRows = getDefiItems(data).map(p => ({
-    name: p.name || '--',
-    sub: p.tvl ? `TVL ${p.tvl}` : '',
-    chg: fmtPct(p.change1d),
-    state: pctState(p.change1d),
-  }));
-  while (defiRows.length < 3) defiRows.push({ name: '--', sub: '', chg: '', state: 'flat' });
+  // 하단 좌측 패널: 미국 현물 ETF 자금 흐름 (있을 때) → 없으면 국내 원화 거래대금 상위 3종 폴백
+  const hasEtf = Boolean(data?.etf?.btc || data?.etf?.eth);
+  let leftPanelMode = 'korea_vol';
+  let leftTitle;
+  let leftBasis;
+  let etfRows = [];
+  let leftFoot = '';
+  let koreaVolRows = [];
 
-  const trendRows = (data?.trending || []).slice(0, 3).map(t => ({
-    name: t.symbol || '--',
-    sub: t.name || '',
-    chg: fmtPct(t.priceChange24h),
-    state: pctState(t.priceChange24h),
-  }));
-  while (trendRows.length < 3) trendRows.push({ name: '--', sub: '', chg: '', state: 'flat' });
+  if (hasEtf) {
+    leftPanelMode = 'etf';
+    leftTitle = kr ? '미국 현물 ETF 자금 흐름' : 'US spot ETF net flow';
+    leftBasis = kr ? '직전 완료된 미국 거래일 기준' : 'Latest completed US trading day';
+
+    const pairs = [
+      { sym: 'BTC', item: data.etf.btc },
+      { sym: 'ETH', item: data.etf.eth },
+    ];
+    etfRows = pairs.map(({ sym, item }) => {
+      const flow = parseFloat(item?.totalFlow);
+      const valid = !isNaN(flow);
+      const desc = !valid
+        ? (kr ? '집계 대기' : 'Pending')
+        : flow > 0
+          ? (kr ? '현물 ETF 순유입' : 'Spot ETF net inflow')
+          : flow < 0
+            ? (kr ? '현물 ETF 순유출' : 'Spot ETF net outflow')
+            : (kr ? '현물 ETF 보합' : 'Spot ETF flat');
+      return {
+        symbol: sym,
+        logo_file: resolveCoinLogoFile(sym, brandDir),
+        monogram: coinMonogram(sym),
+        desc,
+        val: valid ? fmtEtfFlow(flow, kr) : '--',
+        state: valid ? pctState(flow) : 'flat',
+        flow: valid ? flow : 0,
+      };
+    });
+
+    const f0 = etfRows[0]?.flow ?? 0;
+    const f1 = etfRows[1]?.flow ?? 0;
+    if (f0 < 0 && f1 < 0) {
+      leftFoot = kr ? '두 자산 모두 순유출 · 원자료 Farside Investors' : 'Both assets saw net outflows · Source: Farside';
+    } else if (f0 > 0 && f1 > 0) {
+      leftFoot = kr ? '두 자산 모두 순유입 · 원자료 Farside Investors' : 'Both assets saw net inflows · Source: Farside';
+    } else {
+      leftFoot = kr ? '미국 현물 ETF 일간 순유출입 · 원자료 Farside' : 'US spot ETF daily net flow · Source: Farside';
+    }
+  } else {
+    leftTitle = kr ? '국내 원화 거래대금 상위' : 'Korea 24h KRW turnover';
+    leftBasis = kr ? '업비트 KRW 마켓 · 24시간 누적' : 'Upbit KRW market · 24h volume';
+    const topKorea = (data?.korea?.volumeTop10 || []).slice(0, 3);
+    koreaVolRows = topKorea.map((c, idx) => {
+      const sym = String(c.symbol || '--').toUpperCase();
+      return {
+        rank: String(idx + 1),
+        symbol: sym,
+        name: kr ? (c.korean || MAJOR_NAMES_KO[sym] || sym) : (MAJOR_NAMES_EN[sym] || sym),
+        logo_file: resolveCoinLogoFile(sym, brandDir),
+        monogram: coinMonogram(sym),
+        vol: c.volume || '--',
+        sub_period: kr ? '24시간' : '24h vol',
+      };
+    });
+    while (koreaVolRows.length < 3) {
+      koreaVolRows.push({
+        rank: String(koreaVolRows.length + 1),
+        symbol: '--',
+        name: '',
+        logo_file: null,
+        monogram: '--',
+        vol: '--',
+        sub_period: kr ? '24시간' : '24h vol',
+      });
+    }
+  }
+
+  // 하단 우측 패널: 트렌딩 TOP 3 (동일 카드 내 주요 코인 변동률 일치 보장 — B2)
+  const trendRows = (data?.trending || []).slice(0, 3).map((t, idx) => {
+    const sym = String(t.symbol || '--').toUpperCase();
+    const matchedMajor = findCoin(data, sym);
+    const unifiedChg = matchedMajor ? matchedMajor.change24h : t.priceChange24h;
+    const displaySub = kr
+      ? (MAJOR_NAMES_KO[sym] || t.name || '')
+      : (t.name || MAJOR_NAMES_EN[sym] || '');
+    return {
+      rank: String(idx + 1),
+      name: sym,
+      sub: displaySub,
+      logo_file: resolveCoinLogoFile(sym, brandDir),
+      monogram: coinMonogram(sym),
+      chg: fmtPct(unifiedChg),
+      state: pctState(unifiedChg),
+    };
+  });
+  while (trendRows.length < 3) {
+    trendRows.push({
+      rank: String(trendRows.length + 1),
+      name: '--',
+      sub: '',
+      logo_file: null,
+      monogram: '--',
+      chg: '--',
+      state: 'flat',
+    });
+  }
 
   let kimchiTag;
-  if (premium > 0.5) kimchiTag = kr ? '김프' : 'PREMIUM';
-  else if (premium < -0.5) kimchiTag = kr ? '역프' : 'DISCOUNT';
-  else kimchiTag = kr ? '중립' : 'NEUTRAL';
+  let kimchiStateCls = 'flat';
+  if (hasKimchi && premium > 0.5) {
+    kimchiTag = kr ? '국내 강세 (김프)' : 'Korea premium';
+    kimchiStateCls = 'up';
+  } else if (hasKimchi && premium < -0.5) {
+    kimchiTag = kr ? '국내 약세 (역프)' : 'Korea discount';
+    kimchiStateCls = 'down';
+  } else {
+    kimchiTag = kr ? '거의 같음' : 'Near parity';
+  }
+
+  const fngStateCls = !hasFg ? 'flat' : fgNum <= 44 ? 'down' : fgNum >= 56 ? 'up' : 'flat';
+  const fngBarPct = hasFg ? Math.max(4, Math.min(100, fgNum)) : 50;
+  const fngMeta = !hasFg
+    ? (kr ? '시장 심리 지표 집계 중' : 'Market sentiment index pending')
+    : fgNum <= 44
+      ? (kr ? '0에 가까울수록 투자 심리가 위축된 구간' : 'Closer to 0 signals deeper market caution')
+      : fgNum >= 56
+        ? (kr ? '100에 가까울수록 매수 심리가 과열된 구간' : 'Closer to 100 signals heightened optimism')
+        : (kr ? '50 전후는 공포·탐욕 어느 쪽도 아닌 중립 구간' : 'Around 50 indicates balanced sentiment');
 
   const sessionWord = session?.type === 'evening'
-    ? (kr ? '저녁' : 'EVENING')
-    : (kr ? '아침' : 'MORNING');
+    ? (kr ? '저녁 시황' : 'EVENING BRIEF')
+    : (kr ? '아침 시황' : 'MORNING BRIEF');
 
-  const q = quote || buildDataInsight(data, lang);
+  const obs = formatObservedTime(kr, data?.timestamp);
+  const hero = buildHeroCopy(data, kr);
+
+  const sourcesKo = hasEtf
+    ? `출처 업비트 · 바이낸스 · CoinGecko · CoinMarketCap · Farside · 조회 ${obs.short}`
+    : `출처 업비트 · 바이낸스 · CoinGecko · CoinMarketCap · 조회 ${obs.short}`;
+  const sourcesEn = hasEtf
+    ? `Sources: Upbit · Binance · CoinGecko · CoinMarketCap · Farside · ${obs.short}`
+    : `Sources: Upbit · Binance · CoinGecko · CoinMarketCap · ${obs.short}`;
 
   return {
     card_type: 'digest',
-    card_w: 1200,
-    card_h: 1500,
+    lang_attr: kr ? 'ko' : 'en',
+    card_w: 1080,
+    card_h: 1350,
+    headline_px: kr ? 46 : 39,
+    subtitle_px: kr ? 22 : 21,
+    period_w: kr ? 46 : 30,
     badge_flag: false,
-    watermark: '₿',
     series: kr ? '데일리 브리핑' : 'DAILY BRIEFING',
-    date_label: digestDateLabel(lang, session),
-    kicker: kr ? `코인이지 데일리 · ${sessionWord} 브리핑` : `COINEASY DAILY · ${sessionWord} BRIEF`,
+    date_label: digestDateLabel(lang, session, data?.timestamp),
+    obs_label: kr ? '조회 시각 기준 (KST)' : 'Observed at (KST)',
+    obs_time: obs.full,
+    kicker: kr ? `코인이지 데일리 · ${sessionWord}` : `COINEASY DAILY · ${sessionWord}`,
+    headline: hero.headline,
+    subtitle: hero.subtitle,
+    en_sub: hero.enSub,
     hero_value: btc ? fmtPrice(btc.price) : '$--',
     hero_tag: btc ? fmtPct(btc.change24h) : '+0.00%',
     hero_state: btc ? pctState(btc.change24h) : 'flat',
-    hero_sub: kr ? '비트코인 BTC · 24시간 변동' : 'Bitcoin BTC · 24h change',
     stats: altStats,
-    kimchi_label: kr ? '김치 프리미엄' : 'KIMCHI PREMIUM',
-    kimchi_value: fmtPct(premium),
+    majors_title: kr ? '주요 코인 시세' : 'Major assets',
+    majors_basis: kr ? '시가총액 상위 주요 5종 · 24시간 전 대비' : 'Top 5 tracked majors · vs 24h ago',
+    period_tag: kr ? '24시간' : '24h',
+    major_rows: majorRows,
+    kimchi_label: kr ? '김치 프리미엄 · 국내외 가격 차이' : 'Kimchi premium · KRW vs global',
+    kimchi_value: hasKimchi ? fmtPct(premium) : '--',
     kimchi_tag: kimchiTag,
+    kimchi_state_cls: kimchiStateCls,
     kimchi_sub: kimchi?.krwRate
-      ? (kr ? `환율 ₩${kimchi.krwRate}/USDT` : `FX ₩${kimchi.krwRate}/USDT`)
-      : '',
-    fng_title: kr ? '공포탐욕 지수' : 'FEAR & GREED',
-    fng_value: String(fg?.value ?? '--'),
-    fng_label: kr ? fngLabelKo(fg?.label) : (fg?.label || '--'),
+      ? (kr ? `업비트·바이낸스 BTC · 환율 ${kimchi.krwRate}원/USDT` : `Upbit vs Binance BTC · FX ₩${kimchi.krwRate}/USDT`)
+      : (kr ? '업비트 원화가와 바이낸스 달러가 비교' : 'Upbit KRW vs Binance USDT spot'),
+    fng_title: kr ? '공포·탐욕 지수 · 0~100' : 'Fear & Greed · 0–100 scale',
+    fng_value: hasFg ? String(fgNum) : '--',
+    fng_label: hasFg ? (kr ? fngLabelKo(fg?.label) : fngLabelEn(fg?.label)) : '--',
+    fng_state_cls: fngStateCls,
+    fng_bar_pct: fngBarPct,
+    fng_meta: fngMeta,
     fng_x2: needle.x2,
     fng_y2: needle.y2,
-    defi_label: kr ? '디파이 TVL 핫이슈' : 'DEFI TVL MOVERS',
-    defi_rows: defiRows,
-    trend_label: kr ? '트렌딩 TOP 3' : 'TRENDING TOP 3',
+    left_panel_mode: leftPanelMode,
+    left_title: leftTitle,
+    left_basis: leftBasis,
+    etf_rows: etfRows,
+    left_foot: leftFoot,
+    korea_vol_rows: koreaVolRows,
+    trend_label: kr ? '한국 트렌딩 상위 3종' : 'Trending in Korea',
+    trend_basis: kr ? '실시간 검색 상위 · 24시간 변동' : 'Most searched · 24h change',
     trend_rows: trendRows,
-    quote_label: kr ? '오늘의 인용구' : 'COINEASY INSIGHT',
-    quote_text: q.text,
-    quote_author: q.author,
+    note_label: kr ? '참고' : 'Note',
+    note_body: kr
+      ? '김치 프리미엄은 국내 원화 가격이 해외 달러 환산 가격보다 비싼 정도예요 (±0.5% 안쪽은 중립).'
+      : 'Kimchi premium compares South Korean KRW prices with global USD prices (within ±0.5% is neutral).',
+    src_line: kr ? sourcesKo : sourcesEn,
+    nfa_line: kr ? '투자 조언 아님' : 'Not financial advice',
   };
 }
 
@@ -284,7 +611,7 @@ export async function renderKoreaCard(ctx) {
     browser = await puppeteer.launch({
       executablePath: launchCfg.executablePath,
       headless: launchCfg.headless,
-      dumpio: true, // chromium stderr를 서비스 로그로 직행 (침묵 크래시 진단)
+      dumpio: true,
       args: launchCfg.args,
     });
   } catch (err) {
@@ -310,29 +637,12 @@ export async function renderKoreaCard(ctx) {
   }
 }
 
-// ─── 다이제스트 카드 (KR/EN) ──────────────────────────
-// KR 카드는 기존 generateDailyQuote(LLM, 무수정 재사용)를 시도하고 실패 시 데이터 기반 폴백.
-// EN 카드는 데이터 기반 인사이트만 사용 (LLM 로직 추가 없음).
+// ─── 다이제스트 카드 (KR/EN, 1080×1350 v3) ────────────
 export async function renderDigestCard(data, session, lang = 'kr') {
   if (!session) {
     const kstHour = (new Date().getUTCHours() + 9) % 24;
     session = kstHour < 12 ? { type: 'morning' } : { type: 'evening' };
   }
-  let quote = null;
-  if (lang !== 'en') {
-    try {
-      const btc = findCoin(data, 'BTC');
-      quote = await generateDailyQuote({
-        btcPrice: btc?.price ?? '--',
-        btcChange24h: btc?.change24h ?? '0',
-        fearGreedValue: data?.fearGreed?.value ?? '--',
-        fearGreedLabel: data?.fearGreed?.label ?? '--',
-        kimchiPremium: data?.kimchi?.premium ?? '0',
-      });
-    } catch (e) {
-      console.warn(`  ⚠️ 인용구 생성 실패 (데이터 폴백 사용): ${e.message}`);
-    }
-  }
-  const ctx = buildDigestCtx(data, session, lang, quote);
+  const ctx = buildDigestCtx(data, session, lang, null);
   return renderKoreaCard(ctx);
 }
