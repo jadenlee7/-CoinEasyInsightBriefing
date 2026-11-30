@@ -10,11 +10,12 @@
   @font-face { font-family: 'Pretendard'; src: url('{{ assets }}/fonts/Pretendard-ExtraBold.otf') format('opentype'); font-weight: 800; }
 
   :root {
-    --cream: #FFF8F0;
+    --cream: #FFF8EF;
     --ink: #1A1714;
     --muted: #5C544B;
     --weak: #736A60;
-    --orange: #F7931A;
+    --orange: #FF6A00;       /* main. logo symbol only on this card */
+    --sub-orange: #FF8A1F;   /* top bar and kickers only. never small text on cream */
     --card: #FFFFFF;
     --surface: #F3E8DA;
     --line: #EADCCB;
@@ -39,7 +40,7 @@
   .top-bar {
     width: 1080px;
     height: 8px;
-    background: var(--orange);
+    background: var(--sub-orange);
   }
 
   .canvas {
@@ -57,7 +58,7 @@
     justify-content: space-between;
   }
   .brand-logo {
-    height: 46px;
+    height: 43px;
     width: auto;
     display: block;
   }
@@ -90,9 +91,9 @@
     min-width: 0;
   }
   .kicker {
-    font-size: 21px;
+    font-size: 20px;
     font-weight: 700;
-    color: var(--orange);
+    color: var(--sub-orange);
     line-height: 1.25;
   }
   h1.headline {
@@ -117,10 +118,10 @@
     margin-top: 6px;
   }
   .easyboy {
-    width: 126px;
-    height: 126px;
+    width: 124px;
+    height: 124px;
     object-fit: contain;
-    flex: 0 0 126px;
+    flex: 0 0 124px;
   }
 
   /* 2-col signal row */
@@ -212,9 +213,9 @@
 
   .m-row {
     display: grid;
-    grid-template-columns: 1fr 200px 210px;
+    grid-template-columns: 1fr minmax(168px, 230px) 188px;
     align-items: center;
-    height: 64px;
+    height: 58px;
     border-bottom: 1px solid #F2E8DC;
   }
   .m-row:last-child {
@@ -257,6 +258,55 @@
     height: 26px;
     font-size: 10px;
     flex: 0 0 26px;
+  }
+  .ticker-pill {
+    background: var(--surface);
+    border-radius: 99px;
+    padding: 4px 8px;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--ink);
+    line-height: 1.35;
+  }
+  .upbit-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .upbit-mark {
+    height: 16px;
+    width: 70px;
+    display: block;
+    object-fit: contain;
+    flex: 0 0 70px;
+  }
+  .upbit-missing {
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--ink);
+    padding: 14px 0 6px;
+  }
+  .vol-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 0;
+    border-bottom: 1px solid #F2E8DC;
+  }
+  .vol-row:last-of-type { border-bottom: none; }
+  .vol-name {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .vol-val {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--ink);
+    text-align: right;
+    white-space: nowrap;
   }
   .m-sym {
     font-size: 22px;
@@ -384,9 +434,12 @@
     min-width: 0;
   }
   .t-sym {
-    font-size: 20px;
+    font-size: 18px;
     font-weight: 700;
     color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .t-full {
     font-size: 15px;
@@ -435,12 +488,15 @@
     border-top: 1px solid var(--line);
     padding-top: 12px;
     display: flex;
-    align-items: baseline;
+    align-items: flex-start;
     justify-content: space-between;
-    font-size: 16px;
+    gap: 16px;
+    font-size: 15px;
     font-weight: 400;
     color: var(--weak);
+    line-height: 1.35;
   }
+  .bottom-line .src { flex: 1; min-width: 0; }
   .bottom-line .nfa {
     text-align: right;
     white-space: nowrap;
@@ -496,8 +552,7 @@
       {% for m in major_rows %}
       <div class="m-row">
         <div class="m-asset">
-          {% if m.logo_file %}<img class="coin-logo" src="{{ assets }}/coins/{{ m.logo_file }}" alt="{{ m.symbol }}">{% else %}<span class="coin-badge">{{ m.monogram }}</span>{% endif %}
-          <span class="m-sym">{{ m.symbol }}</span>
+          <span class="ticker-pill">{{ m.symbol }}</span>
           <span class="m-name">{{ m.name }}</span>
         </div>
         <div class="m-price">{{ m.price }}</div>
@@ -512,39 +567,23 @@
     <section class="bottom-duo">
       <div class="card">
         <div class="sub-head">
-          <div class="sub-title">{{ left_title }}</div>
+          <div class="upbit-title-row">
+            <img class="upbit-mark" src="{{ assets }}/brand/upbit-wordmark.svg" alt="Upbit">
+            <div class="sub-title">{{ left_title }}</div>
+          </div>
           <div class="sub-basis">{{ left_basis }}</div>
         </div>
-        {% if left_panel_mode == 'etf' %}
-          {% for r in etf_rows %}
-          <div class="sub-row">
-            <div class="sub-left">
-              {% if r.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ r.logo_file }}" alt="{{ r.symbol }}">{% else %}<span class="coin-badge sm">{{ r.monogram }}</span>{% endif %}
-              <div>
-                <div class="sub-sym">{{ r.symbol }}</div>
-                <div class="sub-desc">{{ r.desc }}</div>
-              </div>
-            </div>
-            <div class="sub-val {{ r.state }}">{{ r.val }}</div>
-          </div>
-          {% endfor %}
-          <div class="etf-foot">{{ left_foot }}</div>
-        {% else %}
+        {% if left_panel_mode == 'upbit' %}
           {% for r in korea_vol_rows %}
-          <div class="t-row">
-            <span class="t-rank">{{ r.rank }}</span>
-            {% if r.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ r.logo_file }}" alt="{{ r.symbol }}">{% else %}<span class="coin-badge sm">{{ r.monogram }}</span>{% endif %}
-            <div class="t-names">
-              <span class="t-sym">{{ r.symbol }}</span>
-              <span class="t-full">{{ r.name }}</span>
-            </div>
-            <div class="t-right">
-              <div class="t-chg ink">{{ r.vol }}</div>
-              <div class="t-period">{{ r.sub_period }}</div>
-            </div>
+          <div class="vol-row">
+            <span class="vol-name">{{ r.rank }}  {{ r.label }}</span>
+            <span class="vol-val">{{ r.vol }}</span>
           </div>
           {% endfor %}
+        {% else %}
+          <div class="upbit-missing">{{ upbit_missing }}</div>
         {% endif %}
+        <div class="etf-foot">{{ left_foot }}</div>
       </div>
       <div class="card">
         <div class="sub-head">
@@ -554,14 +593,11 @@
         {% for m in trend_rows %}
         <div class="t-row">
           <span class="t-rank">{{ m.rank }}</span>
-          {% if m.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ m.logo_file }}" alt="{{ m.name }}">{% else %}<span class="coin-badge sm">{{ m.monogram }}</span>{% endif %}
           <div class="t-names">
-            <span class="t-sym">{{ m.name }}</span>
-            <span class="t-full">{{ m.sub }}</span>
+            <span class="t-sym">{{ m.name }}{% if m.sub %} · {{ m.sub }}{% endif %}</span>
           </div>
           <div class="t-right">
             <div class="t-chg {{ m.state }}">{{ m.chg }}</div>
-            <div class="t-period">{{ period_tag }}</div>
           </div>
         </div>
         {% endfor %}
@@ -571,7 +607,7 @@
     <footer class="footer-area">
       <div class="glossary"><b>{{ note_label }}</b>{{ note_body }}</div>
       <div class="bottom-line">
-        <span>{{ src_line }}</span>
+        <span class="src">{{ src_line }}</span>
         <span class="nfa">{{ nfa_line }}</span>
       </div>
     </footer>

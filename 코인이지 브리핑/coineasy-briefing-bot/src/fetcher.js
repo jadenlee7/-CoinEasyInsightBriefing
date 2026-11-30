@@ -10,6 +10,7 @@
  * - Upbit: 한국 시장 거래량 TOP / 김프 이상치 / KRW 시장 전체 거래대금
  */
 import Redis from 'ioredis';
+import { fetchUpbitKrwVolumeTop } from './upbit-volume.js';
 
 const REDIS_URL = process.env.REDIS_URL || '';
 const COINGECKO_BASE = 'https://api.coingecko.com/api/v3';
@@ -513,8 +514,12 @@ async function fetchKoreaMarket() {
 export async function collectAllData() {
             console.log('[데이터 수집 시작]', new Date().toISOString());
 
+    const marketTask = fetchMarketOverview().then(value => ({
+                    value,
+                    observedAt: new Date().toISOString(),
+    }));
     const [
-                    market,
+                    marketWrap,
                     global,
                     trending,
                     defi,
@@ -523,8 +528,9 @@ export async function collectAllData() {
                     kimchi,
                     etf,
                     korea,
+                    upbitVolume,
                 ] = await Promise.all([
-                    fetchMarketOverview(),
+                    marketTask,
                     fetchGlobalData(),
                     fetchTrending(),
                     fetchDefiTVL(),
@@ -533,10 +539,12 @@ export async function collectAllData() {
                     fetchKimchiPremium(),
                     fetchETFData(),
                     fetchKoreaMarket(),
+                    fetchUpbitKrwVolumeTop(),
                 ]);
 
+    const market = marketWrap?.value ?? null;
     const result = {
-                    timestamp: new Date().toISOString(),
+                    timestamp: marketWrap?.observedAt || new Date().toISOString(),
                     dateKST: new Date().toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }),
                     market,
                     global,
@@ -547,9 +555,10 @@ export async function collectAllData() {
                     kimchi,
                     etf,
                     korea,
+                    upbitVolume,
     };
 
-    const sources = { market, global, trending, defi, chains, fearGreed, kimchi, etf, korea };
+    const sources = { market, global, trending, defi, chains, fearGreed, kimchi, etf, korea, upbitVolume: upbitVolume?.ok ? upbitVolume : null };
             const succeeded = Object.entries(sources).filter(([, v]) => v !== null).map(([k]) => k);
             const failed = Object.entries(sources).filter(([, v]) => v === null).map(([k]) => k);
             console.log(`[수집 완료] 성공: ${succeeded.join(', ')} | 실패: ${failed.join(', ') || '없음'}`);
@@ -557,6 +566,11 @@ export async function collectAllData() {
     if (fearGreed) console.log(`[Fear & Greed] ${fearGreed.value} (${fearGreed.label}) - 출처: ${fearGreed.source}`);
             if (etf) console.log(`[ETF] BTC: ${etf.summary.btcTotal} (${etf.summary.btcDirection}) | ETH: ${etf.summary.ethTotal} (${etf.summary.ethDirection})`);
             if (korea) console.log(`[Korea] 마켓수: ${korea.marketCount} | 전체거래대금: ${korea.totalVolumeKrw} | TOP1: ${korea.volumeTop10?.[0]?.korean} (${korea.volumeTop10?.[0]?.volume}) | 김프이상치: ${korea.kimchiOutliers.length}개`);
+            if (upbitVolume?.ok) {
+                            console.log(`[Upbit volume] ${upbitVolume.fetchedAt} | ${upbitVolume.rows.map(r => `${r.symbol} ${r.volumeKrw}`).join(' | ')}`);
+            } else {
+                            console.warn('[Upbit volume] 조회 실패 — 카드에는 [확인 필요]');
+            }
 
     return result;
 }
