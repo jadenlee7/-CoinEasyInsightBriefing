@@ -460,7 +460,7 @@ export function buildDigestCtx(data, session, lang, _quote) {
   }
   const upbitOk = Boolean(upbit?.ok && upbit.fetchedAt && koreaVolRows.length > 0);
   const leftPanelMode = upbitOk ? 'upbit' : 'upbit_missing';
-  const leftTitle = kr ? '업비트 원화 거래대금 상위' : 'Upbit KRW trading volume top';
+  const leftTitle = kr ? '업비트 원화 거래대금 상위' : 'Upbit KRW trading volume';
   const upbitObs = upbitOk ? formatObservedTime(kr, upbit.fetchedAt) : null;
   const leftBasis = upbitOk
     ? (kr ? `24시간 누적 · 조회 ${upbitObs.short}` : `24h cumulative · ${upbitObs.short}`)

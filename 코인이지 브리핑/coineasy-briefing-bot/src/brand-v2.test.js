@@ -157,7 +157,7 @@ test('digest v3 ctx: EN 매핑 (한글 없음, 달러 표기 유지)', () => {
   assert.equal(ctx.major_rows[0].price, '$59,521');
   assert.equal(ctx.kimchi_tag, 'Near parity');
   assert.equal(ctx.fng_label, 'Extreme fear');
-  assert.equal(ctx.left_title, 'Upbit KRW trading volume top');
+  assert.equal(ctx.left_title, 'Upbit KRW trading volume');
   assert.equal(ctx.upbit_missing, '[Needs check]');
   assert.equal(ctx.nfa_line, 'Not financial advice');
   assert.ok(!/[가-힣]/.test(JSON.stringify(ctx)), 'EN ctx has no Korean');
