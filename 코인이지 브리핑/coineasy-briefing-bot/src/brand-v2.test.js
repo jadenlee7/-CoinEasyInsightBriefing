@@ -11,7 +11,8 @@ process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'test-dummy-key
 
 const { BRIEFING_FOOTER_HTML } = await import('./generator.js');
 const { composeEnglishDigest, MAX_LINE_LEN, MAX_TOTAL_LEN } = await import('./social-composer.js');
-const { buildDigestCtx, fngNeedle, fmtEtfFlow, fmtPct, fmtPrice, resolveBrandDir } = await import('./brand-card.js');
+const { buildDigestCtx, fngNeedle, fmtEtfFlow, fmtPct, fmtUsdKo, fmtUpbitVolumeKo, fmtUpbitVolumeEn, resolveBrandDir } = await import('./brand-card.js');
+const { fetchUpbitKrwVolumeTop } = await import('./upbit-volume.js');
 
 const EM_DASH = '—';
 const MINUS = '−';
@@ -92,40 +93,55 @@ test('EN 컴포저: 데이터 없어도 안전', () => {
   assert.match(text, /Korea evening check/);
 });
 
-// ─── 숫자 포맷 (진짜 마이너스 −, 한국어 만 단위 달러, ETF 억·만 달러 표기) ────
-test('숫자 포맷: 음수는 U+2212 마이너스(−), 한국어 현재가 만 단위, ETF 억·만 달러 환산', () => {
+// ─── 숫자 포맷 (진짜 마이너스 − 및 억·만 달러 표기) ────
+test('숫자 포맷: 음수는 U+2212 마이너스(−), 한국어 가격은 형식 B', () => {
   assert.equal(fmtPct('-3.48'), `${MINUS}3.48%`);
   assert.equal(fmtPct('2.14'), '+2.14%');
-  assert.equal(fmtPrice(59521, true), '5만 9,521달러');
-  assert.equal(fmtPrice(108423, true), '10만 8,423달러');
-  assert.equal(fmtPrice(60000, true), '6만 달러');
-  assert.equal(fmtPrice(1651, true), '1,651달러');
-  assert.equal(fmtPrice(70.96, true), '70.96달러');
-  assert.equal(fmtPrice(0.9392, true), '0.9392달러');
-  assert.equal(fmtPrice(59521, false), '$59,521');
-  assert.equal(fmtPrice(0.9392, false), '$0.9392');
   assert.equal(fmtEtfFlow(-389.0, true), `${MINUS}3억 8,900만 달러`);
   assert.equal(fmtEtfFlow(-69.4, true), `${MINUS}6,940만 달러`);
   assert.equal(fmtEtfFlow(100.0, true), '+1억 달러');
   assert.equal(fmtEtfFlow(-389.0, false), `${MINUS}$389.0M`);
+  assert.equal(fmtUsdKo(59521), '5만 9,521달러');
+  assert.equal(fmtUsdKo(1651), '1,651달러');
+  assert.equal(fmtUsdKo(70.96), '70.96달러');
+  assert.equal(fmtUsdKo(0.9392), '0.9392달러');
+  assert.equal(fmtUsdKo(0.6679), '0.6679달러');
+  assert.equal(fmtUsdKo(10000), '1만 달러');
+  assert.equal(fmtUpbitVolumeKo(169391470000), '1,693억 9,147만 원');
+  assert.equal(fmtUpbitVolumeEn(169391470000), 'KRW 169.4B');
+  assert.equal(fmtUpbitVolumeKo(NaN), null);
 });
 
 // ─── digest v3 ctx 매핑 ──────────────────────────────
-test('digest v3 ctx: KR 매핑 (1080x1350 · 만 단위 · ETF · BTC 변동률 일치)', () => {
+const upbitVolume = {
+  ok: true,
+  fetchedAt: '2026-11-30T14:51:00.000Z', // 2026-11-30 23:51 KST
+  rows: [
+    { symbol: 'EUL', korean: '오일러', english: 'Euler', volumeKrw: 169391470000 },
+    { symbol: 'USDT', korean: '테더', english: 'Tether', volumeKrw: 92531500000 },
+    { symbol: 'BTC', korean: '비트코인', english: 'Bitcoin', volumeKrw: 85559120000 },
+  ],
+};
+
+test('digest v3 ctx: KR 매핑 (형식 B · ETF 미사용 · BTC 변동률 일치)', () => {
   const ctx = buildDigestCtx(fixture, session, 'kr', null);
   assert.equal(ctx.card_type, 'digest');
   assert.equal(ctx.card_w, 1080);
   assert.equal(ctx.card_h, 1350);
   assert.equal(ctx.headline, '비트코인 5만 9,521달러, 극단적 공포 속 하락');
-  assert.equal(ctx.major_rows.length, 5);
   assert.equal(ctx.major_rows[0].price, '5만 9,521달러');
+  assert.equal(ctx.major_rows[1].price, '1,651달러');
+  assert.equal(ctx.major_rows[2].price, '70.96달러');
   assert.equal(ctx.major_rows[3].price, '0.9392달러');
+  assert.equal(ctx.major_rows[4].price, '0.6679달러');
   assert.equal(ctx.kimchi_tag, '거의 같음');
   assert.equal(ctx.kimchi_state_cls, 'flat');
   assert.equal(ctx.fng_label, '극단적 공포');
-  assert.equal(ctx.left_panel_mode, 'etf');
-  assert.equal(ctx.etf_rows[0].val, `${MINUS}3억 8,900만 달러`);
-  // 트렌딩에 등장한 BTC가 상단 주요 코인 표의 -3.48%와 정확히 일치해야 함
+  assert.equal(ctx.left_panel_mode, 'upbit_missing');
+  assert.equal(ctx.left_title, '업비트 원화 거래대금 상위');
+  assert.equal(ctx.upbit_missing, '[확인 필요]');
+  assert.equal(ctx.korea_vol_rows.length, 0);
+  assert.ok(!JSON.stringify(ctx).includes('3억 8,900만'), 'ETF 순유출액을 만들지 않음');
   const btcMajor = ctx.major_rows.find(r => r.symbol === 'BTC');
   const btcTrend = ctx.trend_rows.find(r => r.name === 'BTC');
   assert.equal(btcMajor.chg, `${MINUS}3.48%`);
@@ -133,44 +149,101 @@ test('digest v3 ctx: KR 매핑 (1080x1350 · 만 단위 · ETF · BTC 변동률 
   assert.equal(ctx.nfa_line, '투자 조언 아님');
 });
 
-test('digest v3 ctx: EN 매핑 (한글 없음)', () => {
+test('digest v3 ctx: EN 매핑 (한글 없음, 달러 표기 유지)', () => {
   const ctx = buildDigestCtx(fixture, session, 'en', null);
   assert.equal(ctx.card_w, 1080);
   assert.equal(ctx.card_h, 1350);
   assert.equal(ctx.headline, 'Bitcoin slips to $59,521 in extreme fear');
+  assert.equal(ctx.major_rows[0].price, '$59,521');
   assert.equal(ctx.kimchi_tag, 'Near parity');
   assert.equal(ctx.fng_label, 'Extreme fear');
-  assert.equal(ctx.etf_rows[0].val, `${MINUS}$389.0M`);
+  assert.equal(ctx.left_title, 'Upbit KRW trading volume');
+  assert.equal(ctx.upbit_missing, '[Needs check]');
   assert.equal(ctx.nfa_line, 'Not financial advice');
   assert.ok(!/[가-힣]/.test(JSON.stringify(ctx)), 'EN ctx has no Korean');
 });
 
-test('digest v3 ctx: ETF 데이터 없을 때 업비트 원화 거래대금 상위 3종 폴백', () => {
-  const noEtfData = {
+test('digest v3 ctx: 업비트 거래대금은 자체 조회 시각을 본문 시각과 섞지 않음', () => {
+  const data = { ...fixture, upbitVolume };
+  const kr = buildDigestCtx(data, session, 'kr', null);
+  assert.equal(kr.left_panel_mode, 'upbit');
+  assert.equal(kr.times_differ, true);
+  assert.equal(kr.korea_vol_rows[0].label, 'EUL · 오일러');
+  assert.equal(kr.korea_vol_rows[0].vol, '1,693억 9,147만 원');
+  assert.match(kr.left_basis, /11\/30 23:51 KST/);
+  assert.match(kr.obs_time, /2026\.11\.28/);
+  assert.match(kr.src_line, /본문 조회 11\/28 18:00 KST/);
+  assert.match(kr.src_line, /업비트 거래대금 조회 11\/30 23:51 KST/);
+  assert.ok(!kr.src_line.includes('Farside'));
+
+  const en = buildDigestCtx(data, session, 'en', null);
+  assert.equal(en.korea_vol_rows[0].label, 'EUL · Euler');
+  assert.equal(en.korea_vol_rows[0].vol, 'KRW 169.4B');
+  assert.equal(en.korea_vol_rows[2].vol, 'KRW 85.6B');
+  assert.match(en.left_basis, /Nov 30, 23:51 KST/);
+  assert.match(en.src_line, /card body Nov 28, 18:00 KST/);
+  assert.match(en.src_line, /Upbit volume Nov 30, 23:51 KST/);
+  assert.ok(!/[가-힣]/.test(JSON.stringify(en)), 'EN ctx has no Korean');
+
+  const sameMinute = buildDigestCtx({
     ...fixture,
-    etf: null,
-    korea: {
-      volumeTop10: [
-        { symbol: 'XRP', korean: '엑스알피', volume: '₩4,120억' },
-        { symbol: 'BTC', korean: '비트코인', volume: '₩3,580억' },
-        { symbol: 'DOGE', korean: '도지코인', volume: '₩1,940억' },
-      ],
-    },
-  };
-  const ctx = buildDigestCtx(noEtfData, { type: 'morning' }, 'kr', null);
-  assert.equal(ctx.left_panel_mode, 'korea_vol');
-  assert.equal(ctx.left_title, '국내 원화 거래대금 상위');
-  assert.equal(ctx.korea_vol_rows.length, 3);
-  assert.equal(ctx.korea_vol_rows[0].symbol, 'XRP');
-  assert.equal(ctx.korea_vol_rows[0].vol, '₩4,120억');
+    upbitVolume: { ...upbitVolume, fetchedAt: '2026-11-28T09:00:40.000Z' },
+  }, session, 'kr', null);
+  assert.equal(sameMinute.times_differ, false);
+  assert.ok(!sameMinute.src_line.includes('업비트 거래대금 조회'));
+  assert.match(sameMinute.left_basis, /11\/28 18:00 KST/);
 });
 
-test('digest v3 ctx: 빈 데이터 안전 (placeholder)', () => {
+test('digest v3 ctx: 빈 데이터는 업비트 숫자를 만들지 않음', () => {
   const ctx = buildDigestCtx({}, session, 'kr', null);
   assert.equal(ctx.hero_value, '--');
   assert.equal(ctx.major_rows.length, 5);
-  assert.equal(ctx.korea_vol_rows.length, 3);
+  assert.equal(ctx.korea_vol_rows.length, 0);
+  assert.equal(ctx.upbit_missing, '[확인 필요]');
   assert.equal(ctx.trend_rows.length, 3);
+});
+
+test('업비트 공개 API: KRW 마켓만 acc_trade_price_24h로 정렬하고, 일부 실패면 숫자를 버림', async () => {
+  const markets = [
+    { market: 'KRW-BTC', korean_name: '비트코인', english_name: 'Bitcoin' },
+    { market: 'KRW-ETH', korean_name: '이더리움', english_name: 'Ethereum' },
+    { market: 'BTC-ETH', korean_name: '이더리움', english_name: 'Ethereum' },
+    { market: 'KRW-XRP', korean_name: '엑스알피', english_name: 'XRP' },
+  ];
+  const tickers = [
+    { market: 'KRW-BTC', acc_trade_price_24h: 100 },
+    { market: 'KRW-XRP', acc_trade_price_24h: 300 },
+    { market: 'KRW-ETH', acc_trade_price_24h: 200 },
+    { market: 'BTC-ETH', acc_trade_price_24h: 999999 },
+  ];
+  const calls = [];
+  const result = await fetchUpbitKrwVolumeTop({
+    now: () => new Date('2026-11-30T14:51:00.000Z'),
+    chunkSize: 2,
+    fetchJson: async (url) => {
+      calls.push(url);
+      if (url.endsWith('/market/all')) return markets;
+      if (url.includes('KRW-BTC')) return tickers.filter(t => t.market === 'KRW-BTC' || t.market === 'KRW-ETH');
+      if (url.includes('KRW-XRP')) return tickers.filter(t => t.market === 'KRW-XRP');
+      return null;
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.fetchedAt, '2026-11-30T14:51:00.000Z');
+  assert.deepEqual(result.rows.map(r => r.symbol), ['XRP', 'ETH', 'BTC']);
+  assert.ok(calls.some(u => u.endsWith('/market/all')));
+  assert.ok(calls.some(u => u.includes('/ticker?markets=KRW-')));
+
+  const partial = await fetchUpbitKrwVolumeTop({
+    chunkSize: 2,
+    fetchJson: async (url) => {
+      if (url.endsWith('/market/all')) return markets;
+      if (url.includes('KRW-BTC')) return [{ market: 'KRW-BTC', acc_trade_price_24h: 100 }];
+      return null;
+    },
+  });
+  assert.equal(partial.ok, false);
+  assert.deepEqual(partial.rows, []);
 });
 
 // ─── F&G 게이지 바늘 좌표 (레거시 analysis 카드 계약 유지) ──
@@ -186,21 +259,37 @@ test('템플릿: digest v3 브랜치 렌더 결과 브랜드 가이드북 규약
   assert.ok(brandDir, 'coineasy_brand 디렉토리 존재');
   const tpl = await readFile(path.join(brandDir, 'templates', 'korea_card.html.j2'), 'utf8');
   const env = new nunjucks.Environment(null, { autoescape: true });
-  const ctx = buildDigestCtx(fixture, session, 'kr', null);
+  const ctx = buildDigestCtx({ ...fixture, upbitVolume }, session, 'kr', null);
   const html = env.renderString(tpl, { assets: 'file:///assets', ...ctx });
   assert.match(html, /coineasy-logo-2026\.svg/);
+  assert.match(html, /upbit-wordmark\.svg/);
   assert.match(html, /easyboy-2026-reading\.png/);
   assert.match(html, /Pretendard-ExtraBold\.otf/);
   assert.match(html, /#FF6A00/);
   assert.match(html, /#FF8A1F/);
-  assert.match(html, /#FFF8F0/);
+  assert.match(html, /#FFF8EF/);
+  assert.match(html, /#07823F/);
+  assert.match(html, /#DF303C/);
+  assert.equal((html.match(/var\(--sub-orange\)/g) || []).length, 2);
   assert.match(html, /5만 9,521달러/);
-  assert.match(html, /0\.9392달러/);
+  assert.match(html, /1,693억 9,147만 원/);
+  assert.match(html, /본문 조회 11\/28 18:00 KST/);
+  assert.match(html, /업비트 거래대금 조회 11\/30 23:51 KST/);
   assert.match(html, /투자 조언 아님/);
+  assert.ok(!html.includes('#F7931A'), 'digest card does not use bitcoin orange as a brand color');
+  assert.ok(!html.includes('/coins/'), 'no coin logos on the digest card');
+  assert.ok(!html.includes('$59,521'), 'KO card does not use the English price format');
   assert.ok(!html.includes('easyboy_bull.png'), 'no legacy 2D pixel bull');
   assert.ok(!html.includes('easyboy_bear.png'), 'no legacy 2D pixel bear');
   assert.ok(!html.includes('Binance CEX'), 'no CEX in DeFi movers');
   assert.ok(!/GTM Agency/i.test(html), 'no banned slogan');
+  const logo = await readFile(path.join(brandDir, 'assets/brand/coineasy-logo-2026.svg'), 'utf8');
+  assert.match(logo, /id="symbol"[^>]*fill="#FF6A00"/);
+  assert.match(logo, /fill="#1A1714"/);
+  assert.ok(!logo.includes('#F7931A'));
+  const upbitMark = await readFile(path.join(brandDir, 'assets/brand/upbit-wordmark.svg'), 'utf8');
+  assert.match(upbitMark, /#0062DF/);
+  assert.match(upbitMark, /#023F97/);
 });
 
 test('템플릿: 기존 kimchi 브랜치 하위호환 (무수정 확인)', async () => {
