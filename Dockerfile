@@ -39,7 +39,7 @@ ENV COINEASY_BRAND_DIR=/app/coineasy_brand
                                                         RUN pip3 install --break-system-packages edge-tts==7.2.8
 
                                                         # Cache bust: change this value to force a fresh build
-                                                        ARG CACHE_BUST=20261129v3-brand-guidebook
+                                                        ARG CACHE_BUST=20261130v3.2-upbit-spacing
 
                                                         # Copy everything
                                                         COPY . /repo
