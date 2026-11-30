@@ -11,7 +11,7 @@ process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'test-dummy-key
 
 const { BRIEFING_FOOTER_HTML } = await import('./generator.js');
 const { composeEnglishDigest, MAX_LINE_LEN, MAX_TOTAL_LEN } = await import('./social-composer.js');
-const { buildDigestCtx, fngNeedle, fmtEtfFlow, fmtPct, resolveBrandDir } = await import('./brand-card.js');
+const { buildDigestCtx, fngNeedle, fmtEtfFlow, fmtPct, fmtPrice, resolveBrandDir } = await import('./brand-card.js');
 
 const EM_DASH = '—';
 const MINUS = '−';
@@ -92,10 +92,18 @@ test('EN 컴포저: 데이터 없어도 안전', () => {
   assert.match(text, /Korea evening check/);
 });
 
-// ─── 숫자 포맷 (진짜 마이너스 − 및 억·만 달러 표기) ────
-test('숫자 포맷: 음수는 U+2212 마이너스(−), ETF 억·만 달러 환산', () => {
+// ─── 숫자 포맷 (진짜 마이너스 −, 한국어 만 단위 달러, ETF 억·만 달러 표기) ────
+test('숫자 포맷: 음수는 U+2212 마이너스(−), 한국어 현재가 만 단위, ETF 억·만 달러 환산', () => {
   assert.equal(fmtPct('-3.48'), `${MINUS}3.48%`);
   assert.equal(fmtPct('2.14'), '+2.14%');
+  assert.equal(fmtPrice(59521, true), '5만 9,521달러');
+  assert.equal(fmtPrice(108423, true), '10만 8,423달러');
+  assert.equal(fmtPrice(60000, true), '6만 달러');
+  assert.equal(fmtPrice(1651, true), '1,651달러');
+  assert.equal(fmtPrice(70.96, true), '70.96달러');
+  assert.equal(fmtPrice(0.9392, true), '0.9392달러');
+  assert.equal(fmtPrice(59521, false), '$59,521');
+  assert.equal(fmtPrice(0.9392, false), '$0.9392');
   assert.equal(fmtEtfFlow(-389.0, true), `${MINUS}3억 8,900만 달러`);
   assert.equal(fmtEtfFlow(-69.4, true), `${MINUS}6,940만 달러`);
   assert.equal(fmtEtfFlow(100.0, true), '+1억 달러');
@@ -103,13 +111,15 @@ test('숫자 포맷: 음수는 U+2212 마이너스(−), ETF 억·만 달러 환
 });
 
 // ─── digest v3 ctx 매핑 ──────────────────────────────
-test('digest v3 ctx: KR 매핑 (1080x1350 · ETF · BTC 변동률 일치)', () => {
+test('digest v3 ctx: KR 매핑 (1080x1350 · 만 단위 · ETF · BTC 변동률 일치)', () => {
   const ctx = buildDigestCtx(fixture, session, 'kr', null);
   assert.equal(ctx.card_type, 'digest');
   assert.equal(ctx.card_w, 1080);
   assert.equal(ctx.card_h, 1350);
-  assert.equal(ctx.headline, '비트코인 $59,521, 극단적 공포 속 하락');
+  assert.equal(ctx.headline, '비트코인 5만 9,521달러, 극단적 공포 속 하락');
   assert.equal(ctx.major_rows.length, 5);
+  assert.equal(ctx.major_rows[0].price, '5만 9,521달러');
+  assert.equal(ctx.major_rows[3].price, '0.9392달러');
   assert.equal(ctx.kimchi_tag, '거의 같음');
   assert.equal(ctx.kimchi_state_cls, 'flat');
   assert.equal(ctx.fng_label, '극단적 공포');
@@ -157,7 +167,7 @@ test('digest v3 ctx: ETF 데이터 없을 때 업비트 원화 거래대금 상�
 
 test('digest v3 ctx: 빈 데이터 안전 (placeholder)', () => {
   const ctx = buildDigestCtx({}, session, 'kr', null);
-  assert.equal(ctx.hero_value, '$--');
+  assert.equal(ctx.hero_value, '--');
   assert.equal(ctx.major_rows.length, 5);
   assert.equal(ctx.korea_vol_rows.length, 3);
   assert.equal(ctx.trend_rows.length, 3);
@@ -181,9 +191,11 @@ test('템플릿: digest v3 브랜치 렌더 결과 브랜드 가이드북 규약
   assert.match(html, /coineasy-logo-2026\.svg/);
   assert.match(html, /easyboy-2026-reading\.png/);
   assert.match(html, /Pretendard-ExtraBold\.otf/);
-  assert.match(html, /#F7931A/);
+  assert.match(html, /#FF6A00/);
+  assert.match(html, /#FF8A1F/);
   assert.match(html, /#FFF8F0/);
-  assert.match(html, /\$59,521/);
+  assert.match(html, /5만 9,521달러/);
+  assert.match(html, /0\.9392달러/);
   assert.match(html, /투자 조언 아님/);
   assert.ok(!html.includes('easyboy_bull.png'), 'no legacy 2D pixel bull');
   assert.ok(!html.includes('easyboy_bear.png'), 'no legacy 2D pixel bear');

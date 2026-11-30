@@ -94,12 +94,28 @@ async function resolveLaunch() {
 }
 
 // ─── 포맷 헬퍼 ─────────────────────────────────────────
-function fmtPrice(v) {
+export function fmtPrice(v, kr = false) {
   const n = parseFloat(v);
-  if (isNaN(n)) return '$--';
-  if (n >= 1000) return `$${Math.round(n).toLocaleString('en-US')}`;
-  if (n >= 1) return `$${n.toFixed(2)}`;
-  return `$${n.toFixed(4)}`;
+  if (isNaN(n)) return kr ? '--' : '$--';
+  if (!kr) {
+    if (n >= 1000) return `$${Math.round(n).toLocaleString('en-US')}`;
+    if (n >= 1) return `$${n.toFixed(2)}`;
+    return `$${n.toFixed(4)}`;
+  }
+  if (n >= 10000) {
+    const rounded = Math.round(n);
+    const eok = Math.floor(rounded / 100_000_000);
+    const man = Math.floor((rounded % 100_000_000) / 10_000);
+    const rem = rounded % 10_000;
+    const parts = [];
+    if (eok > 0) parts.push(`${eok.toLocaleString('en-US')}억`);
+    if (man > 0) parts.push(`${man.toLocaleString('en-US')}만`);
+    if (rem > 0) parts.push(`${rem.toLocaleString('en-US')}달러`);
+    return rem > 0 ? parts.join(' ') : `${parts.join(' ')} 달러`;
+  }
+  if (n >= 1000) return `${Math.round(n).toLocaleString('en-US')}달러`;
+  if (n >= 1) return `${n.toFixed(2)}달러`;
+  return `${n.toFixed(4)}달러`;
 }
 
 export function fmtPct(v) {
@@ -269,7 +285,7 @@ function buildHeroCopy(data, kr) {
     };
   }
 
-  const priceStr = fmtPrice(btc.price);
+  const priceStr = fmtPrice(btc.price, kr);
   const btcChg = parseFloat(btc.change24h ?? 0);
 
   let headline;
@@ -363,7 +379,7 @@ export function buildDigestCtx(data, session, lang, _quote) {
       name: kr ? MAJOR_NAMES_KO[sym] : (c?.name || MAJOR_NAMES_EN[sym]),
       logo_file: resolveCoinLogoFile(sym, brandDir),
       monogram: coinMonogram(sym),
-      price: c ? fmtPrice(c.price) : '$--',
+      price: c ? fmtPrice(c.price, kr) : (kr ? '--' : '$--'),
       chg: c ? fmtPct(c.change24h) : '--',
       state: c ? pctState(c.change24h) : 'flat',
     };
@@ -373,7 +389,7 @@ export function buildDigestCtx(data, session, lang, _quote) {
     const c = findCoin(data, sym);
     return {
       label: sym,
-      value: c ? fmtPrice(c.price) : '$--',
+      value: c ? fmtPrice(c.price, kr) : (kr ? '--' : '$--'),
       delta: c ? fmtPct(c.change24h) : '',
       state: c ? pctState(c.change24h) : 'flat',
     };
@@ -527,7 +543,7 @@ export function buildDigestCtx(data, session, lang, _quote) {
     lang_attr: kr ? 'ko' : 'en',
     card_w: 1080,
     card_h: 1350,
-    headline_px: kr ? 46 : 39,
+    headline_px: kr ? 43 : 39,
     subtitle_px: kr ? 22 : 21,
     period_w: kr ? 46 : 30,
     badge_flag: false,
@@ -539,7 +555,7 @@ export function buildDigestCtx(data, session, lang, _quote) {
     headline: hero.headline,
     subtitle: hero.subtitle,
     en_sub: hero.enSub,
-    hero_value: btc ? fmtPrice(btc.price) : '$--',
+    hero_value: btc ? fmtPrice(btc.price, kr) : (kr ? '--' : '$--'),
     hero_tag: btc ? fmtPct(btc.change24h) : '+0.00%',
     hero_state: btc ? pctState(btc.change24h) : 'flat',
     stats: altStats,
