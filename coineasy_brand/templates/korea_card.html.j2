@@ -10,7 +10,7 @@
   @font-face { font-family: 'Pretendard'; src: url('{{ assets }}/fonts/Pretendard-ExtraBold.otf') format('opentype'); font-weight: 800; }
 
   :root {
-    --cream: #FFF8EF;
+    --cream: #FFF8F0;
     --ink: #1A1714;
     --muted: #5C544B;
     --weak: #736A60;
@@ -550,7 +550,8 @@
       {% for m in major_rows %}
       <div class="m-row">
         <div class="m-asset">
-          <span class="ticker-pill">{{ m.symbol }}</span>
+          {% if m.logo_file %}<img class="coin-logo" src="{{ assets }}/coins/{{ m.logo_file }}" alt="{{ m.symbol }}">{% else %}<span class="coin-badge">{{ m.monogram }}</span>{% endif %}
+          <span class="m-sym">{{ m.symbol }}</span>
           <span class="m-name">{{ m.name }}</span>
         </div>
         <div class="m-price">{{ m.price }}</div>
@@ -565,23 +566,57 @@
     <section class="bottom-duo">
       <div class="card">
         <div class="sub-head">
+          {% if left_panel_mode == 'upbit' or left_panel_mode == 'upbit_missing' %}
           <div class="upbit-title-row">
             <img class="upbit-mark" src="{{ assets }}/brand/upbit-wordmark.svg" alt="Upbit">
             <div class="sub-title">{{ left_title }}</div>
           </div>
+          {% else %}
+          <div class="sub-title">{{ left_title }}</div>
+          {% endif %}
           <div class="sub-basis">{{ left_basis }}</div>
         </div>
-        {% if left_panel_mode == 'upbit' %}
+        {% if left_panel_mode == 'etf' %}
+          {% for r in etf_rows %}
+          <div class="sub-row">
+            <div class="sub-left">
+              {% if r.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ r.logo_file }}" alt="{{ r.symbol }}">{% else %}<span class="coin-badge sm">{{ r.monogram }}</span>{% endif %}
+              <div>
+                <div class="sub-sym">{{ r.symbol }}</div>
+                <div class="sub-desc">{{ r.desc }}</div>
+              </div>
+            </div>
+            <div class="sub-val {{ r.state }}">{{ r.val }}</div>
+          </div>
+          {% endfor %}
+          <div class="etf-foot">{{ left_foot }}</div>
+        {% elif left_panel_mode == 'upbit' %}
           {% for r in korea_vol_rows %}
           <div class="vol-row">
             <span class="vol-name">{{ r.rank }}  {{ r.label }}</span>
             <span class="vol-val">{{ r.vol }}</span>
           </div>
           {% endfor %}
+          <div class="etf-foot">{{ left_foot }}</div>
+        {% elif left_panel_mode == 'korea_vol' %}
+          {% for r in korea_vol_rows %}
+          <div class="t-row">
+            <span class="t-rank">{{ r.rank }}</span>
+            {% if r.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ r.logo_file }}" alt="{{ r.symbol }}">{% else %}<span class="coin-badge sm">{{ r.monogram }}</span>{% endif %}
+            <div class="t-names">
+              <span class="t-sym">{{ r.symbol }}</span>
+              <span class="t-full">{{ r.name }}</span>
+            </div>
+            <div class="t-right">
+              <div class="t-chg ink">{{ r.vol }}</div>
+              <div class="t-period">{{ r.sub_period }}</div>
+            </div>
+          </div>
+          {% endfor %}
         {% else %}
           <div class="upbit-missing">{{ upbit_missing }}</div>
+          <div class="etf-foot">{{ left_foot }}</div>
         {% endif %}
-        <div class="etf-foot">{{ left_foot }}</div>
       </div>
       <div class="card">
         <div class="sub-head">
@@ -591,11 +626,14 @@
         {% for m in trend_rows %}
         <div class="t-row">
           <span class="t-rank">{{ m.rank }}</span>
+          {% if m.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ m.logo_file }}" alt="{{ m.name }}">{% else %}<span class="coin-badge sm">{{ m.monogram }}</span>{% endif %}
           <div class="t-names">
-            <span class="t-sym">{{ m.name }}{% if m.sub %} · {{ m.sub }}{% endif %}</span>
+            <span class="t-sym">{{ m.name }}</span>
+            <span class="t-full">{{ m.sub }}</span>
           </div>
           <div class="t-right">
             <div class="t-chg {{ m.state }}">{{ m.chg }}</div>
+            <div class="t-period">{{ period_tag }}</div>
           </div>
         </div>
         {% endfor %}
