@@ -679,11 +679,41 @@ export function buildDigestCtx(data, session, lang, _quote) {
     sourcesEn = `Sources: Upbit · Binance · CoinGecko · CoinMarketCap · card body ${obs.short} · Upbit volume [Needs check]`;
   }
 
+function selectDigestEasyBoy(btc, hasFg, fgNum, session, brandDir) {
+  const btcChg = btc ? parseFloat(btc.change24h) : NaN;
+  let candidate = 'easyboy-2026-reading.png';
+  let alt = 'EasyBoy Reading';
+  if (!isNaN(btcChg) && btcChg >= 4.0) {
+    candidate = 'easyboy-2026-btc.png';
+    alt = 'EasyBoy Bitcoin Rally';
+  } else if ((!isNaN(btcChg) && btcChg >= 1.8 && (!hasFg || fgNum >= 45)) || (hasFg && fgNum >= 60)) {
+    candidate = 'easyboy-2026-run.png';
+    alt = 'EasyBoy Running';
+  } else if (!isNaN(btcChg) && btcChg > 0 && hasFg && fgNum <= 30) {
+    candidate = 'easyboy-2026-detective.png';
+    alt = 'EasyBoy Market Detective';
+  } else if (session?.type === 'morning') {
+    candidate = 'easyboy-2026-wave.png';
+    alt = 'EasyBoy Morning Wave';
+  } else if (hasFg && fgNum > 30) {
+    candidate = 'easyboy-2026-scientist.png';
+    alt = 'EasyBoy Research';
+  }
+  if (brandDir && existsSync(path.join(brandDir, 'assets', 'brand', candidate))) {
+    return { file: candidate, alt };
+  }
+  return { file: 'easyboy-2026-reading.png', alt: 'EasyBoy Reading' };
+}
+
+  const easyboyPose = selectDigestEasyBoy(btc, hasFg, fgNum, session, brandDir);
+
   return {
     card_type: 'digest',
     lang_attr: kr ? 'ko' : 'en',
     card_w: 1080,
     card_h: 1350,
+    easyboy_file: easyboyPose.file,
+    easyboy_alt: easyboyPose.alt,
     headline_px: kr ? 43 : 41,
     subtitle_px: 20,
     period_w: kr ? 46 : 30,

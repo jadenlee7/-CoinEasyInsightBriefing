@@ -431,4 +431,19 @@ test('공식 코인 로고 하이드레이터: 로컬 미번들 종목(EUL·EVAA
   const html = env.renderString(tpl, { assets: 'file:///assets', ...enCtx });
   assert.equal((html.match(/<img class="coin-logo/g) || []).length, 11);
   assert.equal((html.match(/<span class="coin-badge/g) || []).length, 0);
+
+  // 시황·세션별 3D 피그마 이지보이 다양화 및 검증된 공식 @계정 추출 확인
+  const { composeVerifiedMentionsFromText } = await import('./social-composer.js');
+  const morningWaveCtx = buildDigestCtx({ ...fixture, market: [{ symbol: 'BTC', name: 'Bitcoin', price: 61000, change24h: '0.4' }], fearGreed: { value: '48', label: 'Neutral' } }, { type: 'morning' }, 'en', null);
+  assert.equal(morningWaveCtx.easyboy_file, 'easyboy-2026-wave.png');
+
+  const fearReboundCtx = buildDigestCtx({ ...fixture, market: [{ symbol: 'BTC', name: 'Bitcoin', price: 60840, change24h: '2.29' }], fearGreed: { value: '11', label: 'Extreme Fear' } }, { type: 'evening' }, 'en', null);
+  assert.equal(fearReboundCtx.easyboy_file, 'easyboy-2026-detective.png');
+
+  const bullRunCtx = buildDigestCtx({ ...fixture, market: [{ symbol: 'BTC', name: 'Bitcoin', price: 64000, change24h: '2.8' }], fearGreed: { value: '62', label: 'Greed' } }, { type: 'morning' }, 'en', null);
+  assert.equal(bullRunCtx.easyboy_file, 'easyboy-2026-run.png');
+
+  const sampleDigestText = composeEnglishDigest(sampleData, session);
+  const mentions = composeVerifiedMentionsFromText(sampleDigestText);
+  assert.equal(mentions, 'Ecosystems in focus: @Official_Upbit @eulerfinance @Tether_to @pudgypenguins');
 });

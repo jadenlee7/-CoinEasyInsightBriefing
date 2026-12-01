@@ -18,6 +18,93 @@ const RESERVED_NON_TICKERS = new Set([
   'SEC', 'FED', 'FOMC', 'CPI', 'PPI', 'GDP', 'API', 'CEO',
 ]);
 
+// 100% 공식 검증된 X 계정 매핑 (미검증·동명이인 티커는 절대 추측하지 않음)
+export const VERIFIED_ASSET_HANDLES = Object.freeze({
+  ETH: 'ethereum',
+  SOL: 'solana',
+  XRP: 'Ripple',
+  SUI: 'SuiNetwork',
+  USDT: 'Tether_to',
+  USDC: 'circle',
+  EUL: 'eulerfinance',
+  PENGU: 'pudgypenguins',
+  LINK: 'chainlink',
+  UNI: 'Uniswap',
+  AAVE: 'aave',
+  ARB: 'arbitrum',
+  OP: 'Optimism',
+  APT: 'Aptos',
+  ONDO: 'OndoFinance',
+  HYPE: 'HyperliquidX',
+  BERA: 'berachain',
+  KAIA: 'KaiaChain',
+  WEMIX: 'WemixNetwork',
+  MBX: 'MARBLEXofficial',
+  NXPC: 'MaplestoryU',
+  IBIT: 'BlackRock',
+});
+
+/**
+ * 오늘 브리핑에 등장한 거래소·상위 거래대금·트렌딩 프로젝트의 검증된 공식 @계정 요약 줄 생성.
+ * 루트 포스트(Post 1) 무멘션·무링크 리듬은 그대로 유지하고 X 스레드 답글에 부착한다.
+ */
+export function composeVerifiedMentionsLine(data, maxHandles = 5) {
+  if (!data || typeof data !== 'object') return null;
+  const handles = [];
+  const seen = new Set();
+  const add = (handle) => {
+    if (!handle) return;
+    const low = handle.toLowerCase();
+    if (seen.has(low) || handles.length >= maxHandles) return;
+    seen.add(low);
+    handles.push(`@${handle}`);
+  };
+
+  if (data?.upbitVolume?.ok && Array.isArray(data.upbitVolume.rows) && data.upbitVolume.rows.length > 0) {
+    add('Official_Upbit');
+    for (const r of data.upbitVolume.rows.slice(0, 3)) {
+      const sym = String(r?.symbol || '').trim().toUpperCase();
+      add(VERIFIED_ASSET_HANDLES[sym]);
+    }
+  }
+  for (const t of (data?.trending || []).slice(0, 3)) {
+    const sym = String(t?.symbol || '').trim().toUpperCase();
+    add(VERIFIED_ASSET_HANDLES[sym]);
+  }
+  if (handles.length < 3) {
+    for (const m of (data?.market || []).slice(0, 5)) {
+      const sym = String(m?.symbol || '').trim().toUpperCase();
+      add(VERIFIED_ASSET_HANDLES[sym]);
+    }
+  }
+  if (handles.length === 0) return null;
+  return `Ecosystems in focus: ${handles.join(' ')}`;
+}
+
+/**
+ * 영어 요약 본문(socialText) 내 $TICKER 및 거래소 키워드에서 검증된 공식 @계정 줄 추출.
+ */
+export function composeVerifiedMentionsFromText(text, maxHandles = 5) {
+  if (!text || typeof text !== 'string') return null;
+  const handles = [];
+  const seen = new Set();
+  const add = (handle) => {
+    if (!handle) return;
+    const low = handle.toLowerCase();
+    if (seen.has(low) || handles.length >= maxHandles) return;
+    seen.add(low);
+    handles.push(`@${handle}`);
+  };
+  if (/\bUpbit\b/i.test(text)) add('Official_Upbit');
+  const matches = text.matchAll(/\$([A-Za-z][A-Za-z0-9._+-]{1,14})\b/g);
+  for (const m of matches) {
+    const sym = String(m[1] || '').toUpperCase();
+    add(VERIFIED_ASSET_HANDLES[sym]);
+  }
+  if (handles.length === 0) return null;
+  return `Ecosystems in focus: ${handles.join(' ')}`;
+}
+
 export function formatCashtag(symbol) {
   const raw = String(symbol || '').trim().replace(/^\$+/, '');
   if (!raw || raw === '--' || raw.toUpperCase() === 'N/A') return null;

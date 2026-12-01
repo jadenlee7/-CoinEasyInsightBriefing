@@ -526,7 +526,7 @@
         <p class="subtitle">{{ subtitle }}</p>
         {% if en_sub %}<div class="en-sub">{{ en_sub }}</div>{% endif %}
       </div>
-      <img class="easyboy" src="{{ assets }}/brand/easyboy-2026-reading.png" alt="EasyBoy Reading">
+      <img class="easyboy" src="{{ assets }}/brand/{{ easyboy_file|default('easyboy-2026-reading.png') }}" alt="{{ easyboy_alt|default('EasyBoy') }}">
     </section>
 
     <section class="duo">
