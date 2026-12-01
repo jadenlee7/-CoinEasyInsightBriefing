@@ -11,6 +11,8 @@
 
 // Using global fetch (Node 18+)
 
+import { composeVerifiedMentionsFromText } from './social-composer.js';
+
 const API_BASE = 'https://api.typefully.com';
 const DEFAULT_PUBLISH_DELAY_MS = 60_000;
 const URL_PUBLISH_DELAY_MS = 15 * 60_000;
@@ -86,8 +88,12 @@ function buildPlatformsPayload(text, options = {}) {
         platforms = ['x', 'linkedin', 'threads'],
         mediaIds = null,
         xReplyText = null,
+        xMentionsText = null,
     } = options;
     const canonicalXReply = normalizedCanonicalXReply(xReplyText);
+    const cleanMentions = typeof xMentionsText === 'string' && xMentionsText.trim().length > 0
+        ? xMentionsText.trim()
+        : null;
     const platformsPayload = {};
 
     for (const platform of platforms) {
@@ -102,6 +108,9 @@ function buildPlatformsPayload(text, options = {}) {
         }
 
         const posts = [primaryPost];
+        if (platform === 'x' && cleanMentions) {
+            posts.push({ text: cleanMentions });
+        }
         if (platform === 'x' && canonicalXReply) {
             // Keep the root post link-free. Only X receives the acquisition reply.
             posts.push({ text: canonicalXReply });
@@ -114,7 +123,7 @@ function buildPlatformsPayload(text, options = {}) {
 
 function payloadContainsUrl(platformsPayload) {
     return Object.values(platformsPayload).some(platform =>
-        platform.posts.some(post => /https?:\/\//i.test(post.text || ''))
+        platform.posts.some(post => /(?:https?:\/\/|(?<![A-Za-z0-9])t\.me\/)/i.test(post.text || ''))
     );
 }
 
@@ -151,12 +160,14 @@ function buildTypefullyDraftPayload(text, options = {}) {
         draftTitle = null,
         mediaIds = null,
         xReplyText = null,
+        xMentionsText = null,
         nowMs = Date.now(),
     } = options;
     const platformsPayload = buildPlatformsPayload(text, {
         platforms,
         mediaIds,
         xReplyText,
+        xMentionsText,
     });
     const body = {
         platforms: platformsPayload,
@@ -224,6 +235,7 @@ async function postToSocial(text, options = {}) {
           draftTitle = null,
           mediaIds = null,             // 미디어 ID 배열 (Typefully 업로드 후)
           xReplyText = null,           // canonical Telegram CTA; X에만 추가
+          xMentionsText = null,        // 검증된 공식 @계정 태그 답글; X에만 추가
           nowMs = Date.now(),          // deterministic payload tests
     } = options;
 
@@ -234,6 +246,7 @@ async function postToSocial(text, options = {}) {
         draftTitle,
         mediaIds,
         xReplyText,
+        xMentionsText,
         nowMs,
   });
   const publishAtIso = body.publish_at;
@@ -358,7 +371,8 @@ async function postBriefingToSocial(
     text,
     bannerBuffer = null,
     publishAt = null,
-    briefingType = null
+    briefingType = null,
+    xMentionsText = null
 ) {
     try {
       let mediaIds = null;
@@ -378,6 +392,8 @@ async function postBriefingToSocial(
               console.warn(`[Typefully] X Telegram CTA 생략: ${growthReply.reason}`);
       }
 
+      const resolvedMentions = xMentionsText ?? composeVerifiedMentionsFromText(text);
+
       const result = await postToSocial(text, {
               platforms: ['x', 'linkedin', 'threads'],
               // URL이 포함되면 payload builder가 최소 15분 후로 보정한다.
@@ -385,6 +401,7 @@ async function postBriefingToSocial(
               draftTitle: `코인이지 데일리 브리핑 ${new Date().toISOString().slice(0, 10)}`,
               mediaIds,
               xReplyText: growthReply.text,
+              xMentionsText: resolvedMentions,
       });
 
       return {
