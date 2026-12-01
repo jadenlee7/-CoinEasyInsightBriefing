@@ -11,6 +11,8 @@
  */
 import Redis from 'ioredis';
 import { fetchUpbitKrwVolumeTop } from './upbit-volume.js';
+import { hydrateOfficialCoinLogos } from './coin-logos.js';
+import { resolveBrandDir } from './brand-card.js';
 
 const REDIS_URL = process.env.REDIS_URL || '';
 const COINGECKO_BASE = 'https://api.coingecko.com/api/v3';
@@ -125,6 +127,7 @@ async function fetchMarketOverview() {
                         const result = data.map(coin => ({
                                         symbol: coin.symbol.toUpperCase(),
                                         name: coin.name,
+                                        logoUrl: coin.image || null,
                                         price: coin.current_price,
                                         change24h: coin.price_change_percentage_24h?.toFixed(2) || '0',
                                         change7d: coin.price_change_percentage_7d_in_currency?.toFixed(2) || '0',
@@ -180,8 +183,10 @@ async function fetchTrending() {
             const data = await fetchJSON(`${COINGECKO_BASE}/search/trending`, 'CoinGecko Trending');
             if (!data?.coins) return null;
             return data.coins.slice(0, 7).map(c => ({
+                            coinId: c.item.id || null,
                             symbol: c.item.symbol.toUpperCase(),
                             name: c.item.name,
+                            logoUrl: c.item.large || c.item.small || c.item.thumb || null,
                             marketCapRank: c.item.market_cap_rank || 'N/A',
                             priceChange24h: c.item.data?.price_change_percentage_24h?.usd?.toFixed(2) || '0',
             }));
@@ -571,6 +576,8 @@ export async function collectAllData() {
             } else {
                             console.warn('[Upbit volume] 조회 실패 — 카드에는 [확인 필요]');
             }
+
+    await hydrateOfficialCoinLogos(result, { brandDir: resolveBrandDir() });
 
     return result;
 }

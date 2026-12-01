@@ -3,6 +3,8 @@
 // Ranked by acc_trade_price_24h. A partial ticker response is a failure
 // so the card never publishes a top-3 built from an incomplete book.
 
+import { resolveUpbitLogoUrl } from './coin-logos.js';
+
 const UPBIT_BASE = 'https://api.upbit.com/v1';
 const DEFAULT_CHUNK = 100;
 
@@ -48,12 +50,14 @@ export function rankUpbitKrwByTradePrice(markets, tickers) {
     if (!Number.isFinite(volumeKrw) || volumeKrw < 0) continue;
     seen.add(t.market);
     const meta = byMarket.get(t.market);
+    const symbol = t.market.slice(4);
     rows.push({
       market: t.market,
-      symbol: t.market.slice(4),
+      symbol,
       korean: meta.korean_name || '',
       english: meta.english_name || '',
       volumeKrw,
+      logoUrl: resolveUpbitLogoUrl(symbol),
     });
   }
   rows.sort((a, b) => b.volumeKrw - a.volumeKrw || a.symbol.localeCompare(b.symbol));

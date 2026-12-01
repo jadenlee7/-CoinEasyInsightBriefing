@@ -12,6 +12,11 @@ import path from 'path';
 import os from 'os';
 import { fileURLToPath, pathToFileURL } from 'url';
 import nunjucks from 'nunjucks';
+import {
+  hydrateOfficialCoinLogos,
+  isValidLogoDataUri,
+  resolveBundledCoinLogoFile,
+} from './coin-logos.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MINUS = '−'; // U+2212 true minus sign (Brand GuideBook B2)
@@ -442,10 +447,13 @@ export function buildDigestCtx(data, session, lang, _quote) {
   const majorSymbols = ['BTC', 'ETH', 'SOL', 'XRP', 'SUI'];
   const majorRows = majorSymbols.map(sym => {
     const c = findCoin(data, sym);
+    const logoFile = resolveBundledCoinLogoFile(sym, c?.name || MAJOR_NAMES_EN[sym], brandDir);
+    const logoDataUri = isValidLogoDataUri(c?.logoDataUri) ? c.logoDataUri : null;
     return {
       symbol: sym,
       name: kr ? MAJOR_NAMES_KO[sym] : (c?.name || MAJOR_NAMES_EN[sym]),
-      logo_file: resolveCoinLogoFile(sym, brandDir),
+      logo_file: logoFile,
+      logo_data_uri: logoDataUri,
       monogram: coinMonogram(sym),
       price: c ? fmtUsd(c.price, kr) : (kr ? '--' : '$--'),
       chg: c ? fmtPct(c.change24h) : '--',
@@ -522,11 +530,16 @@ export function buildDigestCtx(data, session, lang, _quote) {
       const name = kr ? (c.korean || '') : (c.english || '');
       const vol = kr ? fmtUpbitVolumeKo(c.volumeKrw) : fmtUpbitVolumeEn(c.volumeKrw);
       if (!sym || !vol) return null;
+      const logoFile = resolveBundledCoinLogoFile(sym, c.english || c.korean, brandDir);
+      const logoDataUri = isValidLogoDataUri(c.logoDataUri) ? c.logoDataUri : null;
       return {
         rank: String(idx + 1),
         symbol: sym,
         name,
         label: name ? `${sym} · ${name}` : sym,
+        logo_file: logoFile,
+        logo_data_uri: logoDataUri,
+        monogram: coinMonogram(sym),
         vol,
       };
     }).filter(Boolean);
@@ -548,11 +561,14 @@ export function buildDigestCtx(data, session, lang, _quote) {
       leftBasis = kr ? '업비트 KRW 마켓 · 24시간 누적' : 'Upbit KRW market · 24h volume';
       koreaVolRows = topKorea.map((c, idx) => {
         const sym = String(c.symbol || '--').toUpperCase();
+        const logoFile = resolveBundledCoinLogoFile(sym, c.english || c.korean, brandDir);
+        const logoDataUri = isValidLogoDataUri(c.logoDataUri) ? c.logoDataUri : null;
         return {
           rank: String(idx + 1),
           symbol: sym,
           name: kr ? (c.korean || MAJOR_NAMES_KO[sym] || sym) : (MAJOR_NAMES_EN[sym] || sym),
-          logo_file: resolveCoinLogoFile(sym, brandDir),
+          logo_file: logoFile,
+          logo_data_uri: logoDataUri,
           monogram: coinMonogram(sym),
           vol: c.volume || '--',
           sub_period: kr ? '24시간' : '24h vol',
@@ -564,6 +580,7 @@ export function buildDigestCtx(data, session, lang, _quote) {
           symbol: '--',
           name: '',
           logo_file: null,
+          logo_data_uri: null,
           monogram: '--',
           vol: '--',
           sub_period: kr ? '24시간' : '24h vol',
@@ -581,16 +598,21 @@ export function buildDigestCtx(data, session, lang, _quote) {
   // 하단 우측 패널: 트렌딩 TOP 3 (동일 카드 내 주요 코인 변동률 일치 보장 — B2)
   const trendRows = (data?.trending || []).slice(0, 3).map((t, idx) => {
     const sym = String(t.symbol || '--').toUpperCase();
-    const matchedMajor = findCoin(data, sym);
+    const logoFile = resolveBundledCoinLogoFile(sym, t.name, brandDir);
+    const matchedMajor = (!t.name || logoFile) ? findCoin(data, sym) : null;
     const unifiedChg = matchedMajor ? matchedMajor.change24h : t.priceChange24h;
     const displaySub = kr
-      ? (MAJOR_NAMES_KO[sym] || t.name || '')
-      : (t.name || MAJOR_NAMES_EN[sym] || '');
+      ? ((matchedMajor && MAJOR_NAMES_KO[sym]) || t.name || '')
+      : (t.name || (matchedMajor && MAJOR_NAMES_EN[sym]) || '');
+    const logoDataUri = isValidLogoDataUri(t.logoDataUri)
+      ? t.logoDataUri
+      : (matchedMajor && isValidLogoDataUri(matchedMajor.logoDataUri) ? matchedMajor.logoDataUri : null);
     return {
       rank: String(idx + 1),
       name: sym,
       sub: displaySub,
-      logo_file: resolveCoinLogoFile(sym, brandDir),
+      logo_file: logoFile,
+      logo_data_uri: logoDataUri,
       monogram: coinMonogram(sym),
       chg: fmtPct(unifiedChg),
       state: pctState(unifiedChg),
@@ -602,6 +624,7 @@ export function buildDigestCtx(data, session, lang, _quote) {
       name: '--',
       sub: '',
       logo_file: null,
+      logo_data_uri: null,
       monogram: '--',
       chg: '--',
       state: 'flat',
@@ -779,6 +802,7 @@ export async function renderDigestCard(data, session, lang = 'kr') {
     const kstHour = (new Date().getUTCHours() + 9) % 24;
     session = kstHour < 12 ? { type: 'morning' } : { type: 'evening' };
   }
+  await hydrateOfficialCoinLogos(data, { brandDir: resolveBrandDir() });
   const ctx = buildDigestCtx(data, session, lang, null);
   return renderKoreaCard(ctx);
 }

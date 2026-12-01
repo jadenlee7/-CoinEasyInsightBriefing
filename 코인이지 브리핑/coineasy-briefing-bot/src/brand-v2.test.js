@@ -9,10 +9,17 @@ import nunjucks from 'nunjucks';
 // generator.js는 모듈 로드 시 Anthropic 클라이언트를 만들므로 더미 키 주입
 process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'test-dummy-key';
 
-const { BRIEFING_FOOTER_HTML } = await import('./generator.js');
-const { composeEnglishDigest, MAX_LINE_LEN, MAX_TOTAL_LEN } = await import('./social-composer.js');
+const { BRIEFING_FOOTER_HTML, buildFallbackTelegramBriefing } = await import('./generator.js');
+const {
+  composeEnglishDigest,
+  formatCashtag,
+  applyInlineCashtags,
+  MAX_LINE_LEN,
+  MAX_TOTAL_LEN,
+} = await import('./social-composer.js');
 const { buildDigestCtx, fngNeedle, fmtEtfFlow, fmtPct, fmtPrice, fmtUsdKo, fmtUpbitVolumeKo, fmtUpbitVolumeEn, resolveBrandDir } = await import('./brand-card.js');
 const { fetchUpbitKrwVolumeTop } = await import('./upbit-volume.js');
+const { hydrateOfficialCoinLogos, resolveBundledCoinLogoFile } = await import('./coin-logos.js');
 
 const EM_DASH = '—';
 const MINUS = '−';
@@ -79,12 +86,30 @@ test('EN 컴포저: X 네이티브 리듬 (빈 줄 간격, 줄당 60자 이내, 
   assert.ok(text.length <= MAX_TOTAL_LEN, `total too long: ${text.length}`);
 });
 
-test('EN 컴포저: 전부 영어 (한글 없음) + 핵심 데이터 포함', () => {
-  const text = composeEnglishDigest(fixture, session);
+test('EN 컴포저: 전부 영어 (한글 없음) + $TICKER 캐시태그 및 핵심 데이터 포함', () => {
+  const text = composeEnglishDigest({ ...fixture, upbitVolume }, session);
   assert.ok(!/[가-힣]/.test(text), 'no Korean characters');
-  assert.match(text, /BTC \$59,521/);
+  assert.match(text, /\$BTC \$59,521/);
   assert.match(text, /Kimchi premium/);
   assert.match(text, /Fear and Greed at 9/);
+  assert.match(text, /Upbit KRW volume: \$EUL, \$USDT, \$BTC\./);
+  assert.match(text, /Trending in Korea: \$WLFI, \$USD1, \$BTC\./);
+});
+
+test('캐시태그 유틸리티 및 TG fallback: 모든 티커에 $ 부착, URL·해시태그 보존', () => {
+  assert.equal(formatCashtag('btc'), '$BTC');
+  assert.equal(formatCashtag('$EVAA'), '$EVAA');
+  assert.equal(formatCashtag('NVDAx'), '$NVDAx');
+  assert.equal(formatCashtag('--'), null);
+
+  const sample = 'BTC 반등 속 EVAA, XTEN 주목 #비트코인\nhttps://x.com/coiniseasy';
+  const annotated = applyInlineCashtags(sample, ['BTC', 'EVAA', 'XTEN']);
+  assert.equal(annotated, '$BTC 반등 속 $EVAA, $XTEN 주목 #비트코인\nhttps://x.com/coiniseasy');
+
+  const tgFallback = buildFallbackTelegramBriefing(fixture);
+  assert.match(tgFallback, /\$BTC \$59,521/);
+  assert.match(tgFallback, /\$ETH \$1,651/);
+  assert.match(tgFallback, /\$WLFI -51\.74%/);
 });
 
 test('EN 컴포저: 데이터 없어도 안전', () => {
@@ -343,4 +368,67 @@ test('템플릿: 기존 kimchi 브랜치 하위호환 (무수정 확인)', async
   assert.match(html, /flag_kr\.png/);          // badge_flag 기본값 true 유지
   assert.match(html, /easyboy_plain\.png/);    // mascot 렌더 유지
   assert.match(html, /KIMCHI CHECK · BTC/);
+});
+
+test('공식 코인 로고 하이드레이터: 로컬 미번들 종목(EUL·EVAA·XTEN) 원천 공식 PNG 검증 및 동명이인 티커 보호', async () => {
+  const brandDir = resolveBrandDir();
+  const validPng = Buffer.from(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000000020001e221bc330000000049454e44ae426082',
+    'hex'
+  );
+
+  assert.equal(resolveBundledCoinLogoFile('OP', 'Optimism', brandDir), 'op.png');
+  assert.equal(resolveBundledCoinLogoFile('OP', 'Overpowered Meme Token', brandDir), null);
+
+  const sampleData = {
+    ...fixture,
+    etf: null,
+    upbitVolume: {
+      ok: true,
+      fetchedAt: '2026-12-01T09:00:01.000Z',
+      rows: [
+        { symbol: 'EUL', korean: '오일러', english: 'Euler', volumeKrw: 179300000000, logoUrl: 'https://static.upbit.com/logos/EUL.png' },
+        { symbol: 'BTC', korean: '비트코인', english: 'Bitcoin', volumeKrw: 117800000000, logoUrl: 'https://static.upbit.com/logos/BTC.png' },
+        { symbol: 'USDT', korean: '테더', english: 'Tether', volumeKrw: 114100000000, logoUrl: 'https://static.upbit.com/logos/USDT.png' },
+      ],
+    },
+    trending: [
+      { symbol: 'EVAA', name: 'EVAA Protocol', priceChange24h: '80.85', logoUrl: 'https://assets.coingecko.com/coins/images/1/large/evaa.png' },
+      { symbol: 'XTEN', name: 'Extended', priceChange24h: '0.00', logoUrl: 'https://assets.coingecko.com/coins/images/2/large/xten.png' },
+      { symbol: 'PENGU', name: 'Pudgy Penguins', priceChange24h: '3.63', logoUrl: 'https://assets.coingecko.com/coins/images/3/large/pengu.png' },
+    ],
+  };
+
+  const fetchedUrls = [];
+  await hydrateOfficialCoinLogos(sampleData, {
+    brandDir,
+    cache: false,
+    fetchImpl: async (url) => {
+      fetchedUrls.push(url);
+      return {
+        ok: true,
+        arrayBuffer: async () => validPng.buffer.slice(validPng.byteOffset, validPng.byteOffset + validPng.byteLength),
+      };
+    },
+  });
+
+  assert.ok(fetchedUrls.includes('https://static.upbit.com/logos/EUL.png'));
+  assert.ok(fetchedUrls.includes('https://assets.coingecko.com/coins/images/1/large/evaa.png'));
+  assert.ok(fetchedUrls.includes('https://assets.coingecko.com/coins/images/2/large/xten.png'));
+  assert.ok(!fetchedUrls.some(u => u.includes('BTC.png') || u.includes('pengu.png')));
+
+  const enCtx = buildDigestCtx(sampleData, session, 'en', null);
+  assert.ok(enCtx.major_rows.every(r => r.logo_file), '모든 주요 코인은 공식 로고 보유');
+  assert.match(enCtx.korea_vol_rows[0].logo_data_uri, /^data:image\/png;base64,/);
+  assert.equal(enCtx.korea_vol_rows[1].logo_file, 'btc.png');
+  assert.equal(enCtx.korea_vol_rows[2].logo_file, 'usdt.png');
+  assert.match(enCtx.trend_rows[0].logo_data_uri, /^data:image\/png;base64,/);
+  assert.match(enCtx.trend_rows[1].logo_data_uri, /^data:image\/png;base64,/);
+  assert.equal(enCtx.trend_rows[2].logo_file, 'pengu.png');
+
+  const tpl = await readFile(path.join(brandDir, 'templates', 'korea_card.html.j2'), 'utf8');
+  const env = new nunjucks.Environment(null, { autoescape: true });
+  const html = env.renderString(tpl, { assets: 'file:///assets', ...enCtx });
+  assert.equal((html.match(/<img class="coin-logo/g) || []).length, 11);
+  assert.equal((html.match(/<span class="coin-badge/g) || []).length, 0);
 });

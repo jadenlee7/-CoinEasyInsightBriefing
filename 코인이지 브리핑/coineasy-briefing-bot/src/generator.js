@@ -5,6 +5,7 @@
  * v2: 인사이트 + 액션 아이템 강화
  */
 import Anthropic from '@anthropic-ai/sdk';
+import { applyInlineCashtags, formatCashtag } from './social-composer.js';
 const client = new Anthropic();
 
 // ============================================================
@@ -26,13 +27,14 @@ const TELEGRAM_SYSTEM_PROMPT = `당신은 "코인이지(CoinEasy)"의 데일리 
 
 ## 구조 (간결하게, 각 섹션 1-3줄, 이모지 없이)
 [날짜] + 한 줄 시황 요약
-*시세*: BTC/ETH/SOL/XRP/SUI — 가격 + 24h 등락률만 (한 줄에 2개씩 압축, 7일·시총·거래량 생략)
+*시세*: $BTC/$ETH/$SOL/$XRP/$SUI — 가격 + 24h 등락률만 (한 줄에 2개씩 압축, 7일·시총·거래량 생략)
 *심리*: 공포탐욕 [값(라벨)] · 김프 [%] (한 줄)
-*트렌딩*: TOP3 심볼 + 24h 등락률 (한 줄)
+*트렌딩*: TOP3 $심볼 + 24h 등락률 (한 줄)
 *인사이트*: 데이터 기반 한 줄 해석
 
 ## 중요 규칙
 - 700자 이내 엄수 (이게 가장 중요)
+- **모든 코인 티커 앞에는 반드시 $ 캐시태그를 붙일 것** (예: $BTC, $ETH, $SOL, $XRP, $SUI, $EVAA)
 - 투자 추천 절대 금지 (정보 전달만)
 - 데이터 없는 섹션은 스킵
 - 트렌딩은 주어진 TOP3만 순서대로
@@ -76,7 +78,8 @@ const X_POST_SYSTEM_PROMPT = `당신은 "코인이지(CoinEasy)"의 X(Twitter) �
 
 ## 핵심 규칙
 - 반드시 280자 이내 (한글 기준)
-- 핵심 데이터 1-2개만 선별 (BTC 가격, 공포/탐욕, 김프 중 가장 임팩트 있는 것)
+- 핵심 데이터 1-2개만 선별 ($BTC 가격, 공포/탐욕, 김프 중 가장 임팩트 있는 것)
+- 코인 티커 앞에는 반드시 $ 캐시태그 표기 (예: $BTC, $ETH, $SOL — 바이럴 확산용)
 - 이모지 2-3개 사용 (과하지 않게)
 - 해시태그 사용 금지 (# 태그 절대 넣지 말 것)
 - 데이터 기반 한 줄 액션 힌트 포함 (예: "공포 구간, 포폴 점검 타이밍?")
@@ -84,7 +87,7 @@ const X_POST_SYSTEM_PROMPT = `당신은 "코인이지(CoinEasy)"의 X(Twitter) �
 - 텔레그램 유입 CTA: "자세한 브리핑은 텔레그램에서 👉 @coiniseasy"
 
 ## 트윗 예시 스타일
-"🔥 BTC 8만4천불 (+3.2%) | 공포탐욕 38 (공포)
+"🔥 $BTC 8만4천불 (+3.2%) | 공포탐욕 38 (공포)
 김프 2.1%로 역프 직전...
 📋 체크: 해외 거래소 가격 비교 해볼 타이밍
 자세한 브리핑은 텔레그램에서 👉 @coiniseasy"`;
@@ -107,7 +110,16 @@ function fmtPctFallback(v) {
   return `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
 }
 
-function buildFallbackTelegramBriefing(data) {
+function collectKnownSymbols(data) {
+  const syms = ['BTC', 'ETH', 'SOL', 'XRP', 'SUI'];
+  for (const c of data?.market || []) if (c?.symbol) syms.push(c.symbol);
+  for (const t of (data?.trending || []).slice(0, 5)) if (t?.symbol) syms.push(t.symbol);
+  for (const r of data?.upbitVolume?.rows || []) if (r?.symbol) syms.push(r.symbol);
+  for (const r of (data?.korea?.volumeTop10 || []).slice(0, 5)) if (r?.symbol) syms.push(r.symbol);
+  return syms;
+}
+
+export function buildFallbackTelegramBriefing(data) {
   // 컴팩트 버전 (배너 캡션용, 700자 이내, 이모지 없이)
   const lines = [];
   const dateStr = data.dateKST || new Date().toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' });
@@ -119,7 +131,8 @@ function buildFallbackTelegramBriefing(data) {
     lines.push('*시세*');
     const cells = data.market.map(c => {
       const price = typeof c.price === 'number' ? `$${c.price.toLocaleString()}` : `$${c.price}`;
-      return `${c.symbol} ${price} ${fmtPctFallback(c.change24h)}`;
+      const tag = formatCashtag(c.symbol) || c.symbol;
+      return `${tag} ${price} ${fmtPctFallback(c.change24h)}`;
     });
     for (let i = 0; i < cells.length; i += 2) {
       lines.push(cells.slice(i, i + 2).join(' | '));
@@ -138,7 +151,7 @@ function buildFallbackTelegramBriefing(data) {
 
   // 트렌딩 TOP 3 (한 줄)
   if (data.trending?.length) {
-    lines.push('*트렌딩* ' + data.trending.slice(0, 3).map(c => `${c.symbol} ${fmtPctFallback(c.priceChange24h)}`).join(' · '));
+    lines.push('*트렌딩* ' + data.trending.slice(0, 3).map(c => `${formatCashtag(c.symbol) || c.symbol} ${fmtPctFallback(c.priceChange24h)}`).join(' · '));
     lines.push('');
   }
 
@@ -244,12 +257,13 @@ ${data.trending ? data.trending.slice(0, 3).map((c, i) =>
       ],
     });
 
-    const text = response.content.filter(block => block.type === 'text').map(block => block.text).join('');
-    if (!text.trim()) {
+    const rawText = response.content.filter(block => block.type === 'text').map(block => block.text).join('');
+    if (!rawText.trim()) {
       // AI가 빈 응답 → fallback
       console.warn('[브리핑 생성] AI 빈 응답 — fallback 브리핑 사용');
       return buildFallbackTelegramBriefing(data);
     }
+    const text = applyInlineCashtags(rawText, collectKnownSymbols(data));
     console.log(`[브리핑 생성] 텔레그램 완료 (${text.length}자)`);
     return text;
   } catch (err) {
@@ -343,8 +357,9 @@ ${telegramBriefing}
     });
 
     let text = response.content.filter(block => block.type === 'text').map(block => block.text).join('');
-    // 해시태그 강제 제거 (#으로 시작하는 단어 모두 제거)
+    // 해시태그 강제 제거 (#으로 시작하는 단어 모두 제거) + $TICKER 캐시태그 보정
     text = text.replace(/#[\w가-힣]+/g, '').replace(/\n{2,}/g, '\n').trim();
+    text = applyInlineCashtags(text, collectKnownSymbols(data));
     const trimmed = text.length > 280 ? text.substring(0, 277) + '...' : text;
     console.log(`[X 포스트] 완료 (${trimmed.length}자)`);
     return trimmed;

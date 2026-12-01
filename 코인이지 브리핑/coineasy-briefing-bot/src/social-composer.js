@@ -1,7 +1,8 @@
 // src/social-composer.js
 // =======================
-// Typefully(X/LinkedIn/Threads) 기본 본문용 영어 카피 컴포저. 데이터 기반 — LLM 호출 없음.
-// 기본 본문 정책: 전부 영어, 해시태그/외부 링크/팔로우 CTA 금지, em dash 금지.
+// Typefully(X/LinkedIn/Threads) 기본 본문용 영어 카피 컴포저 및 $TICKER 캐시태그 유틸리티.
+// 기본 본문 정책: 전부 영어, 해시태그(#)/외부 링크/팔로우 CTA 금지, em dash 금지.
+// 모든 코인 티커는 $TICKER 캐시태그로 표기해 X·소셜 검색 및 알고리즘 확산력을 높인다.
 // 승인된 Telegram 링크는 typefully-poster.js가 X의 마지막 답글에만 붙인다.
 // X 네이티브 리듬 (한 줄 한 생각, 줄 사이 빈 줄, 한 줄 60자 이내, 전체 272자 이내).
 
@@ -10,9 +11,65 @@ const MONTH_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep',
 export const MAX_LINE_LEN = 60;
 export const MAX_TOTAL_LEN = 272;
 
+const RESERVED_NON_TICKERS = new Set([
+  'USD', 'KRW', 'JPY', 'EUR', 'GBP', 'CNY',
+  'ETF', 'ETN', 'TVL', 'DEX', 'CEX', 'NFT', 'RWA', 'DEFI',
+  'KST', 'UTC', 'EST', 'EDT', 'PST',
+  'SEC', 'FED', 'FOMC', 'CPI', 'PPI', 'GDP', 'API', 'CEO',
+]);
+
+export function formatCashtag(symbol) {
+  const raw = String(symbol || '').trim().replace(/^\$+/, '');
+  if (!raw || raw === '--' || raw.toUpperCase() === 'N/A') return null;
+  const clean = raw.replace(/[^A-Za-z0-9._+-]/g, '');
+  if (!clean || !/^[A-Za-z0-9]/.test(clean)) return null;
+  const normalized = /[a-z]/.test(clean) && /[A-Z]/.test(clean) ? clean : clean.toUpperCase();
+  return `$${normalized}`;
+}
+
+function escapeRegex(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 본문 내 알려진 코인 심볼 앞에 $가 빠져 있으면 $TICKER로 보정한다.
+ * URL, 해시태그(#), 멘션(@), 이미 $가 붙은 티커는 건드리지 않는다.
+ */
+export function applyInlineCashtags(text, symbols = []) {
+  if (!text || typeof text !== 'string') return text;
+  const unique = [];
+  const seen = new Set();
+  for (const sym of symbols) {
+    const clean = String(sym || '').trim().replace(/^\$+/, '');
+    const upper = clean.toUpperCase();
+    if (!clean || upper.length < 2 || RESERVED_NON_TICKERS.has(upper) || seen.has(upper)) continue;
+    if (!/^[A-Za-z][A-Za-z0-9._+-]{1,14}$/.test(clean)) continue;
+    seen.add(upper);
+    unique.push(clean);
+  }
+  unique.sort((a, b) => b.length - a.length);
+
+  return text
+    .split('\n')
+    .map(line => {
+      // URL이 포함된 줄은 링크 훼손 방지를 위해 스킵
+      if (/https?:\/\/|t\.me\//i.test(line)) return line;
+      let updated = line;
+      for (const sym of unique) {
+        const tag = formatCashtag(sym);
+        if (!tag) continue;
+        const re = new RegExp(`(?<![A-Za-z0-9$#@/_-])${escapeRegex(sym)}(?![A-Za-z0-9])`, 'g');
+        updated = updated.replace(re, tag);
+      }
+      return updated;
+    })
+    .join('\n');
+}
+
 function findCoin(data, symbol) {
   if (!data?.market || !Array.isArray(data.market)) return null;
-  return data.market.find(c => c.symbol === symbol) || null;
+  const target = String(symbol || '').toUpperCase();
+  return data.market.find(c => String(c.symbol || '').toUpperCase() === target) || null;
 }
 
 function fmtUsd(v) {
@@ -22,14 +79,33 @@ function fmtUsd(v) {
   return `$${n.toFixed(2)}`;
 }
 
+function buildCashtagListLine(prefix, rawSymbols, maxCount = 3) {
+  const tags = [];
+  const seen = new Set();
+  for (const sym of rawSymbols) {
+    const tag = formatCashtag(sym);
+    if (!tag || seen.has(tag.toUpperCase())) continue;
+    seen.add(tag.toUpperCase());
+    tags.push(tag);
+    if (tags.length >= maxCount) break;
+  }
+  for (let n = tags.length; n >= 1; n--) {
+    const candidate = `${prefix}: ${tags.slice(0, n).join(', ')}.`;
+    if (candidate.length <= MAX_LINE_LEN) return candidate;
+  }
+  return null;
+}
+
 export function composeEnglishDigest(data, session) {
   const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
   const dateEn = `${MONTH_EN[kst.getUTCMonth()]} ${kst.getUTCDate()}`;
   const sessionWord = session?.type === 'evening' ? 'evening' : 'morning';
 
-  // 서사 순서 유지: optional 라인은 자리에 그대로 두고, 길이 초과 시 뒤에서부터 뺀다
+  // dropOrder가 클수록 전체 272자 초과 시 먼저 제거 (0은 필수 유지, $TICKER 라인은 최대한 보존)
   const lines = [];
-  const push = (text, optional = false) => lines.push({ text, optional });
+  const push = (text, dropOrder = 0) => {
+    if (text) lines.push({ text, dropOrder });
+  };
 
   push(`Korea ${sessionWord} check, ${dateEn}.`);
 
@@ -39,7 +115,7 @@ export function composeEnglishDigest(data, session) {
     const dir = isNaN(chg) ? null : chg >= 0 ? 'up' : 'down';
     const price = fmtUsd(btc.price);
     if (price && dir) {
-      push(`BTC ${price}, ${dir} ${Math.abs(chg).toFixed(1)}% in 24h.`);
+      push(`${formatCashtag('BTC')} ${price}, ${dir} ${Math.abs(chg).toFixed(1)}% in 24h.`);
     }
   }
 
@@ -47,9 +123,9 @@ export function composeEnglishDigest(data, session) {
   if (!isNaN(premium)) {
     push(`Kimchi premium at ${premium >= 0 ? '+' : ''}${premium.toFixed(1)}%.`);
     if (premium < -0.5) {
-      push('Korea still trades below global.', true);
+      push('Korea still trades below global.', 3);
     } else if (premium > 2) {
-      push('Local demand is running hot.', true);
+      push('Local demand is running hot.', 3);
     }
   }
 
@@ -59,9 +135,16 @@ export function composeEnglishDigest(data, session) {
     push(`Fear and Greed at ${fg.value}, ${label} zone.`);
   }
 
-  const trending = (data?.trending || []).slice(0, 3).map(t => t.symbol).filter(Boolean);
-  if (trending.length) {
-    push(`Trending in Korea: ${trending.join(', ')}.`, true);
+  if (data?.upbitVolume?.ok && Array.isArray(data.upbitVolume.rows) && data.upbitVolume.rows.length > 0) {
+    const upbitSyms = data.upbitVolume.rows.slice(0, 3).map(r => r.symbol);
+    const upbitLine = buildCashtagListLine('Upbit KRW volume', upbitSyms, 3);
+    push(upbitLine, 2);
+  }
+
+  const trendingSyms = (data?.trending || []).slice(0, 3).map(t => t.symbol).filter(Boolean);
+  if (trendingSyms.length) {
+    const trendingLine = buildCashtagListLine('Trending in Korea', trendingSyms, 3);
+    push(trendingLine, 1);
   }
 
   push('Daily Korea signal by CoinEasy.');
@@ -69,12 +152,20 @@ export function composeEnglishDigest(data, session) {
   // 한 줄 60자 초과분은 버린다 (자르면 문장이 깨지므로)
   let kept = lines.filter(l => l.text.length <= MAX_LINE_LEN);
 
-  // 전체 272자 이내가 될 때까지 optional 라인을 뒤에서부터 제거
+  // 전체 272자 이내가 될 때까지 dropOrder가 가장 큰 optional 라인부터 제거
   const assemble = () => kept.map(l => l.text).join('\n\n');
   let text = assemble();
-  while (text.length > MAX_TOTAL_LEN && kept.some(l => l.optional)) {
-    const lastOpt = kept.map(l => l.optional).lastIndexOf(true);
-    kept = kept.filter((_, i) => i !== lastOpt);
+  while (text.length > MAX_TOTAL_LEN && kept.some(l => l.dropOrder > 0)) {
+    let removeIdx = -1;
+    let highestDropOrder = 0;
+    for (let i = 0; i < kept.length; i++) {
+      if (kept[i].dropOrder >= highestDropOrder && kept[i].dropOrder > 0) {
+        highestDropOrder = kept[i].dropOrder;
+        removeIdx = i;
+      }
+    }
+    if (removeIdx === -1) break;
+    kept = kept.filter((_, i) => i !== removeIdx);
     text = assemble();
   }
   return text;

@@ -224,11 +224,13 @@
     gap: 12px;
   }
   .coin-logo {
-    width: 30px;
-    height: 30px;
+    width: 32px;
+    height: 32px;
     object-fit: contain;
     border-radius: 50%;
-    flex: 0 0 30px;
+    background: #FFFFFF;
+    box-shadow: 0 0 0 1px rgba(26, 23, 20, 0.08);
+    flex: 0 0 32px;
   }
   .coin-logo.sm {
     width: 26px;
@@ -236,8 +238,8 @@
     flex: 0 0 26px;
   }
   .coin-badge {
-    width: 30px;
-    height: 30px;
+    width: 32px;
+    height: 32px;
     border-radius: 50%;
     background: var(--surface);
     border: 1px solid var(--line);
@@ -248,7 +250,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    flex: 0 0 30px;
+    flex: 0 0 32px;
   }
   .coin-badge.sm {
     width: 26px;
@@ -256,14 +258,9 @@
     font-size: 10px;
     flex: 0 0 26px;
   }
-  .ticker-pill {
-    background: var(--surface);
-    border-radius: 99px;
-    padding: 4px 8px;
-    font-size: 16px;
-    font-weight: 700;
-    color: var(--ink);
-    line-height: 1.35;
+  .row-sub {
+    font-weight: 500;
+    color: var(--muted);
   }
   .upbit-title-row {
     display: flex;
@@ -285,18 +282,27 @@
   }
   .vol-row {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 7px 0;
+    gap: 10px;
+    height: 44px;
     border-bottom: 1px solid #F2E8DC;
   }
   .vol-row:last-of-type { border-bottom: none; }
+  .vol-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex: 1;
+    min-width: 0;
+  }
   .vol-name {
     font-size: 18px;
     font-weight: 700;
     color: var(--ink);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .vol-val {
     font-size: 18px;
@@ -304,6 +310,7 @@
     color: var(--ink);
     text-align: right;
     white-space: nowrap;
+    flex-shrink: 0;
   }
   .m-sym {
     font-size: 22px;
@@ -550,7 +557,7 @@
       {% for m in major_rows %}
       <div class="m-row">
         <div class="m-asset">
-          {% if m.logo_file %}<img class="coin-logo" src="{{ assets }}/coins/{{ m.logo_file }}" alt="{{ m.symbol }}">{% else %}<span class="coin-badge">{{ m.monogram }}</span>{% endif %}
+          {% if m.logo_file %}<img class="coin-logo" src="{{ assets }}/coins/{{ m.logo_file }}" alt="{{ m.symbol }}">{% elif m.logo_data_uri %}<img class="coin-logo" src="{{ m.logo_data_uri }}" alt="{{ m.symbol }}">{% else %}<span class="coin-badge">{{ m.monogram }}</span>{% endif %}
           <span class="m-sym">{{ m.symbol }}</span>
           <span class="m-name">{{ m.name }}</span>
         </div>
@@ -593,7 +600,11 @@
         {% elif left_panel_mode == 'upbit' %}
           {% for r in korea_vol_rows %}
           <div class="vol-row">
-            <span class="vol-name">{{ r.rank }}  {{ r.label }}</span>
+            <div class="vol-left">
+              <span class="t-rank">{{ r.rank }}</span>
+              {% if r.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ r.logo_file }}" alt="{{ r.symbol }}">{% elif r.logo_data_uri %}<img class="coin-logo sm" src="{{ r.logo_data_uri }}" alt="{{ r.symbol }}">{% else %}<span class="coin-badge sm">{{ r.monogram }}</span>{% endif %}
+              <span class="vol-name">{{ r.symbol }}{% if r.name %}<span class="row-sub"> · {{ r.name }}</span>{% endif %}</span>
+            </div>
             <span class="vol-val">{{ r.vol }}</span>
           </div>
           {% endfor %}
@@ -602,7 +613,7 @@
           {% for r in korea_vol_rows %}
           <div class="t-row">
             <span class="t-rank">{{ r.rank }}</span>
-            {% if r.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ r.logo_file }}" alt="{{ r.symbol }}">{% else %}<span class="coin-badge sm">{{ r.monogram }}</span>{% endif %}
+            {% if r.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ r.logo_file }}" alt="{{ r.symbol }}">{% elif r.logo_data_uri %}<img class="coin-logo sm" src="{{ r.logo_data_uri }}" alt="{{ r.symbol }}">{% else %}<span class="coin-badge sm">{{ r.monogram }}</span>{% endif %}
             <div class="t-names">
               <span class="t-sym">{{ r.symbol }}</span>
               <span class="t-full">{{ r.name }}</span>
@@ -626,7 +637,7 @@
         {% for m in trend_rows %}
         <div class="t-row">
           <span class="t-rank">{{ m.rank }}</span>
-          {% if m.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ m.logo_file }}" alt="{{ m.name }}">{% else %}<span class="coin-badge sm">{{ m.monogram }}</span>{% endif %}
+          {% if m.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ m.logo_file }}" alt="{{ m.name }}">{% elif m.logo_data_uri %}<img class="coin-logo sm" src="{{ m.logo_data_uri }}" alt="{{ m.name }}">{% else %}<span class="coin-badge sm">{{ m.monogram }}</span>{% endif %}
           <div class="t-names">
             <span class="t-sym">{{ m.name }}</span>
             <span class="t-full">{{ m.sub }}</span>
