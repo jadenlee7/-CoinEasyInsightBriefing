@@ -148,7 +148,7 @@ const upbitVolume = {
   ],
 };
 
-test('digest v3 ctx: KR 매핑 (형식 B · KST 시각 · ETF 기본 · BTC 변동률 일치)', () => {
+test('digest v3 ctx: KR 매핑 (형식 B · KST 시각 · 업비트 기본 · BTC 변동률 일치)', () => {
   const ctx = buildDigestCtx(fixture, session, 'kr', null);
   assert.equal(ctx.card_type, 'digest');
   assert.equal(ctx.card_w, 1080);
@@ -156,7 +156,8 @@ test('digest v3 ctx: KR 매핑 (형식 B · KST 시각 · ETF 기본 · BTC 변�
   assert.equal(ctx.obs_label, '조회 시각 기준 (KST)');
   assert.equal(ctx.obs_time, '2026.11.28 (토) 18:00');
   assert.equal(ctx.kicker, '코인이지 데일리 · 저녁 시황');
-  assert.match(ctx.src_line, /조회 11\/28 18:00 KST$/);
+  assert.match(ctx.src_line, /본문 조회 11\/28 18:00 KST/);
+  assert.match(ctx.src_line, /업비트 거래대금 \[확인 필요\]/);
   assert.equal(ctx.headline, '비트코인 5만 9,521달러, 극단적 공포 속 하락');
   assert.equal(ctx.major_rows[0].price, '5만 9,521달러');
   assert.equal(ctx.major_rows[1].price, '1,651달러');
@@ -166,10 +167,12 @@ test('digest v3 ctx: KR 매핑 (형식 B · KST 시각 · ETF 기본 · BTC 변�
   assert.equal(ctx.kimchi_tag, '거의 같음');
   assert.equal(ctx.kimchi_state_cls, 'flat');
   assert.equal(ctx.fng_label, '극단적 공포');
-  assert.equal(ctx.left_panel_mode, 'etf');
-  assert.equal(ctx.left_title, '미국 현물 ETF 자금 흐름');
-  assert.equal(ctx.etf_rows[0].val, `${MINUS}3억 8,900만 달러`);
-  assert.equal(ctx.etf_rows[1].val, `${MINUS}6,940만 달러`);
+  assert.equal(ctx.left_panel_mode, 'upbit_missing');
+  assert.equal(ctx.left_title, '업비트 원화 거래대금 상위');
+  assert.equal(ctx.upbit_missing, '[확인 필요]');
+  assert.equal(ctx.korea_vol_rows.length, 0);
+  assert.equal(ctx.etf_rows.length, 0);
+  assert.ok(!JSON.stringify(ctx).includes('3억 8,900만'), 'ETF 순유출액을 카드에 만들지 않음');
   const btcMajor = ctx.major_rows.find(r => r.symbol === 'BTC');
   const btcTrend = ctx.trend_rows.find(r => r.name === 'BTC');
   assert.equal(btcMajor.chg, `${MINUS}3.48%`);
@@ -185,30 +188,32 @@ test('digest v3 ctx: EN 매핑 (한글 없음 · 달러 표기 유지 · 전체 
   assert.equal(ctx.obs_time, 'Nov 28, 2026 · 09:00');
   assert.equal(ctx.date_label, 'Nov 28 (Sat) 09:00 UTC');
   assert.equal(ctx.kicker, 'COINEASY DAILY · MARKET BRIEF');
-  assert.match(ctx.src_line, /Nov 28, 09:00 UTC$/);
+  assert.match(ctx.src_line, /card body Nov 28, 09:00 UTC/);
+  assert.match(ctx.src_line, /Upbit volume \[확인 필요\]/);
   assert.ok(!JSON.stringify(ctx).includes('KST'), 'EN ctx must not leak KST');
   assert.equal(ctx.headline, 'Bitcoin slips to $59,521 in extreme fear');
   assert.equal(ctx.major_rows[0].price, '$59,521');
   assert.equal(ctx.kimchi_tag, 'Near parity');
   assert.equal(ctx.fng_label, 'Extreme fear');
-  assert.equal(ctx.left_panel_mode, 'etf');
-  assert.equal(ctx.left_title, 'US spot ETF net flow');
-  assert.equal(ctx.etf_rows[0].val, `${MINUS}$389.0M`);
+  assert.equal(ctx.left_panel_mode, 'upbit_missing');
+  assert.equal(ctx.left_title, 'Upbit KRW trading volume');
+  assert.equal(ctx.upbit_missing, '[확인 필요]');
+  assert.equal(ctx.etf_rows.length, 0);
   assert.equal(ctx.nfa_line, 'Not financial advice');
-  assert.ok(!/[가-힣]/.test(JSON.stringify(ctx)), 'EN ctx has no Korean');
+  assert.ok(!/[가-힣]/.test(JSON.stringify(ctx).replaceAll('[확인 필요]', '')), 'EN ctx has no Korean outside the literal check marker');
 
   // KST 08:00 아침 슬롯(= 전날 23:00 UTC) 날짜 경계 검증
   const morningKstFixture = { ...fixture, timestamp: '2026-12-01T23:00:00.000Z' };
   const amEn = buildDigestCtx(morningKstFixture, { type: 'morning' }, 'en', null);
   const amKr = buildDigestCtx(morningKstFixture, { type: 'morning' }, 'kr', null);
   assert.equal(amEn.obs_time, 'Dec 1, 2026 · 23:00');
-  assert.match(amEn.src_line, /Dec 1, 23:00 UTC$/);
+  assert.match(amEn.src_line, /card body Dec 1, 23:00 UTC/);
   assert.equal(amKr.obs_time, '2026.12.02 (수) 08:00');
-  assert.match(amKr.src_line, /조회 12\/02 08:00 KST$/);
+  assert.match(amKr.src_line, /본문 조회 12\/02 08:00 KST/);
 });
 
-test('digest v3 ctx: ETF 미수신 시 업비트 거래대금 폴백 및 EN UTC 통일', () => {
-  const data = { ...fixture, etf: null, upbitVolume };
+test('digest v3 ctx: ETF가 있어도 업비트 거래대금이 기본이고 조회 시각은 본문과 분리', () => {
+  const data = { ...fixture, upbitVolume };
   const kr = buildDigestCtx(data, session, 'kr', null);
   assert.equal(kr.left_panel_mode, 'upbit');
   assert.equal(kr.times_differ, true);
@@ -319,19 +324,37 @@ test('템플릿: digest v3 브랜치 렌더 결과 브랜드 가이드북 규약
   assert.equal((html.match(/var\(--sub-orange\)/g) || []).length, 2);
   assert.match(html, /5만 9,521달러/);
   assert.match(html, /0\.9392달러/);
-  assert.match(html, /3억 8,900만 달러/);
-  assert.match(html, /조회 11\/28 18:00 KST/);
+  assert.match(html, /\[확인 필요\]/);
+  assert.match(html, /upbit-wordmark\.svg/);
+  assert.match(html, /flag_kr\.png/);
+  assert.match(html, /본문 조회 11\/28 18:00 KST/);
   assert.match(html, /투자 조언 아님/);
+  assert.ok(!html.includes('3억 8,900만 달러'), 'ETF 금액을 업비트 패널 대신 넣지 않음');
+  assert.ok(!html.includes('현물 ETF'), 'ETF 패널로 대체하지 않음');
   assert.ok(!html.includes('#F7931A'), 'digest card does not use bitcoin orange as a brand color');
   assert.ok(html.includes('/coins/btc.png'), 'verified coin logos render cleanly');
   assert.ok(!html.includes('$59,521'), 'KO card does not use the English price format');
+  assert.ok(!html.includes('coin-badge'), 'missing official logos use the literal marker, not a drawn monogram');
 
-  const fallbackCtx = buildDigestCtx({ ...fixture, etf: null, upbitVolume }, session, 'en', null);
+  const normalCtx = buildDigestCtx({ ...fixture, upbitVolume }, session, 'kr', null);
+  const normalHtml = env.renderString(tpl, { assets: 'file:///assets', ...normalCtx });
+  assert.match(normalHtml, /upbit-wordmark\.svg/);
+  assert.match(normalHtml, /EUL/);
+  assert.match(normalHtml, /1,693억 9,147만 원/);
+  assert.match(normalHtml, /업비트 거래대금 조회 11\/30 23:51 KST/);
+  assert.ok(!normalHtml.includes('3억 8,900만 달러'));
+  assert.ok(!normalHtml.includes('현물 ETF'));
+
+  const fallbackCtx = buildDigestCtx({ ...fixture, upbitVolume }, session, 'en', null);
   const fallbackHtml = env.renderString(tpl, { assets: 'file:///assets', ...fallbackCtx });
   assert.match(fallbackHtml, /upbit-wordmark\.svg/);
+  assert.match(fallbackHtml, /flag_kr\.png/);
   assert.match(fallbackHtml, /Observed at \(UTC\)/);
   assert.match(fallbackHtml, /Nov 28, 2026 · 09:00/);
+  assert.match(fallbackHtml, /Upbit volume Nov 30, 14:51 UTC/);
+  assert.match(fallbackHtml, /\[확인 필요\]/);
   assert.ok(!fallbackHtml.includes('KST'), 'EN rendered HTML has zero KST');
+  assert.ok(!fallbackHtml.includes('US spot ETF'));
   assert.ok(!html.includes('easyboy_bull.png'), 'no legacy 2D pixel bull');
   assert.ok(!html.includes('easyboy_bear.png'), 'no legacy 2D pixel bear');
   assert.ok(!html.includes('Binance CEX'), 'no CEX in DeFi movers');
@@ -368,6 +391,28 @@ test('템플릿: 기존 kimchi 브랜치 하위호환 (무수정 확인)', async
   assert.match(html, /flag_kr\.png/);          // badge_flag 기본값 true 유지
   assert.match(html, /easyboy_plain\.png/);    // mascot 렌더 유지
   assert.match(html, /KIMCHI CHECK · BTC/);
+  assert.match(html, /--orange:\s*#FF6A00/);
+  assert.match(html, /--sub-orange:\s*#FF8A1F/);
+  assert.match(html, /--btc:\s*#F7931A/);
+  assert.ok(!/--orange:\s*#F7931A/.test(html), 'brand token is no longer bitcoin orange');
+  assert.match(html, /\.kicker\{[^}]*color:var\(--sub-orange\)/);
+  assert.match(html, /\.kicker:before\{[^}]*background:var\(--sub-orange\)/);
+  assert.match(html, /\.ibox\{[^}]*border-left:8px solid var\(--sub-orange\)/);
+  assert.ok(!/\.mascot-tag\{[^}]*sub-orange/.test(html));
+  assert.ok(!/\.ibox \.il\{[^}]*sub-orange/.test(html));
+  assert.ok(!/\.gtag\{[^}]*sub-orange/.test(html));
+  assert.ok(!/\.flowtxt \.chip\{[^}]*#FF8A1F/.test(html));
+  assert.deepEqual(html.match(/#F7931A/g) || [], ['#F7931A']);
+  const analysis = env.renderString(tpl, {
+    assets: 'file:///assets',
+    card_type: 'analysis',
+    fng_value: '9',
+    fng_label: 'EXTREME FEAR',
+    fng_x2: 40,
+    fng_y2: 70,
+  });
+  assert.match(analysis, /stop-color="var\(--btc\)"/);
+  assert.deepEqual(analysis.match(/#F7931A/g) || [], ['#F7931A']);
 });
 
 test('공식 코인 로고 하이드레이터: 로컬 미번들 종목(EUL·EVAA·XTEN) 원천 공식 PNG 검증 및 동명이인 티커 보호', async () => {
@@ -429,6 +474,18 @@ test('공식 코인 로고 하이드레이터: 로컬 미번들 종목(EUL·EVAA
   const tpl = await readFile(path.join(brandDir, 'templates', 'korea_card.html.j2'), 'utf8');
   const env = new nunjucks.Environment(null, { autoescape: true });
   const html = env.renderString(tpl, { assets: 'file:///assets', ...enCtx });
-  assert.equal((html.match(/<img class="coin-logo/g) || []).length, 11);
+  assert.equal((html.match(/<img class="coin-logo/g) || []).length, 13);
   assert.equal((html.match(/<span class="coin-badge/g) || []).length, 0);
+
+  const missingLogo = buildDigestCtx({
+    ...fixture,
+    upbitVolume,
+    trending: [{ symbol: 'ZZZZ', name: 'Unlisted Project', priceChange24h: '1.20' }],
+  }, session, 'en', null);
+  assert.equal(missingLogo.trend_rows[0].logo_file, null);
+  assert.equal(missingLogo.trend_rows[0].logo_data_uri, null);
+  const missingHtml = env.renderString(tpl, { assets: 'file:///assets', ...missingLogo });
+  assert.match(missingHtml, /\[확인 필요\][\s\S]*ZZZZ|ZZZZ[\s\S]*\[확인 필요\]/);
+  assert.ok(!missingHtml.includes('coin-badge'));
+  assert.ok(!missingHtml.includes('/coins/zzzz.png'));
 });
