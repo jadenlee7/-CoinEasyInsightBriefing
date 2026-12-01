@@ -1,4 +1,4 @@
-{% if card_type == 'digest' %}<!DOCTYPE html>
+{% if card_type == 'digest' or card_type == 'kimchi' %}<!DOCTYPE html>
 <html lang="{{ lang_attr|default('ko') }}">
 <head>
 <meta charset="UTF-8">
@@ -51,6 +51,11 @@
     flex-direction: column;
     justify-content: space-between;
   }
+  .canvas.kimchi-canvas {
+    justify-content: flex-start;
+    gap: 28px;
+  }
+  .canvas.kimchi-canvas .footer-area { margin-top: auto; }
 
   .header {
     display: flex;
@@ -95,6 +100,12 @@
     color: var(--sub-orange);
     line-height: 1.25;
   }
+  .kicker.with-flag {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .signal-num.lg { font-size: 56px; }
   h1.headline {
     font-size: {{ headline_px|default(46) }}px;
     font-weight: 800;
@@ -540,7 +551,7 @@
 </head>
 <body>
   <div class="top-bar"></div>
-  <main class="canvas">
+  <main class="canvas{% if card_type == 'kimchi' %} kimchi-canvas{% endif %}">
     <header class="header">
       <img class="brand-logo" src="{{ assets }}/brand/coineasy-logo-2026.svg" alt="CoinEasy">
       <div class="obs-box">
@@ -551,7 +562,7 @@
 
     <section class="hero-wrap">
       <div class="hero-copy">
-        <div class="kicker">{{ kicker }}</div>
+        <div class="kicker{% if card_type == 'kimchi' %} with-flag{% endif %}">{% if card_type == 'kimchi' %}<img class="flag-mark" src="{{ assets }}/brand/flag_kr.png" alt="Korea">{% endif %}{{ kicker }}</div>
         <h1 class="headline">{{ headline }}</h1>
         <p class="subtitle">{{ subtitle }}</p>
         {% if en_sub %}<div class="en-sub">{{ en_sub }}</div>{% endif %}
@@ -559,6 +570,54 @@
       <img class="easyboy" src="{{ assets }}/brand/easyboy-2026-reading.png" alt="EasyBoy Reading">
     </section>
 
+    {% if card_type == 'kimchi' %}
+    <section class="duo">
+      <div class="card">
+        <div class="card-label">{{ premium_label }}</div>
+        <div class="signal-main">
+          <img class="coin-logo" src="{{ assets }}/coins/btc.png" alt="BTC">
+          <span class="signal-num lg {{ premium_state }}">{{ premium_value }}</span>
+          <span class="signal-state {{ premium_state }}">{{ premium_tag }}</span>
+        </div>
+        <div class="card-meta">{{ premium_note }}</div>
+      </div>
+      <div class="card">
+        <div class="card-label">{{ fx_label }}</div>
+        <div class="signal-main">
+          <img class="coin-logo" src="{{ assets }}/coins/usdt.png" alt="USDT">
+          <span class="signal-num lg">{{ fx_value }}</span>
+        </div>
+        <div class="card-meta">{{ fx_note }}</div>
+      </div>
+    </section>
+
+    <section class="card majors-card">
+      <div class="sec-head">
+        <span class="sec-title">{{ compare_title }}</span>
+        <span class="sec-basis">{{ compare_basis }}</span>
+      </div>
+      <div class="m-row">
+        <div class="m-asset">
+          <img class="ex-mark" src="{{ assets }}/brand/upbit-wordmark.svg" alt="Upbit">
+          <img class="coin-logo" src="{{ assets }}/coins/btc.png" alt="BTC">
+          <span class="m-sym">BTC</span>
+          <span class="m-name">{{ upbit_name }}</span>
+        </div>
+        <div class="m-price">{{ upbit_price }}</div>
+        <div class="m-chg-wrap"><span class="m-period">KRW</span></div>
+      </div>
+      <div class="m-row">
+        <div class="m-asset">
+          <span class="logo-missing">[확인 필요]</span>
+          <img class="coin-logo" src="{{ assets }}/coins/btc.png" alt="BTC">
+          <span class="m-sym">BTC</span>
+          <span class="m-name">{{ binance_name }}</span>
+        </div>
+        <div class="m-price">{{ global_price }}</div>
+        <div class="m-chg-wrap"><span class="m-period">USD</span></div>
+      </div>
+    </section>
+    {% else %}
     <section class="duo">
       <div class="card">
         <div class="card-label">{{ kimchi_label }}</div>
@@ -634,7 +693,7 @@
           {% for r in etf_rows %}
           <div class="sub-row">
             <div class="sub-left">
-              {% if r.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ r.logo_file }}" alt="{{ r.symbol }}">{% else %}<span class="logo-missing">[확인 필요]</span>{% endif %}
+              {% if r.logo_file %}<img class="coin-logo sm" src="{{ assets }}/coins/{{ r.logo_file }}" alt="{{ r.symbol }}">{% elif r.logo_data_uri %}<img class="coin-logo sm" src="{{ r.logo_data_uri }}" alt="{{ r.symbol }}">{% else %}<span class="logo-missing">[확인 필요]</span>{% endif %}
               <div>
                 <div class="sub-sym">{{ r.symbol }}</div>
                 <div class="sub-desc">{{ r.desc }}</div>
@@ -697,6 +756,7 @@
         {% endfor %}
       </div>
     </section>
+    {% endif %}
 
     <footer class="footer-area">
       <div class="glossary"><b>{{ note_label }}</b>{{ note_body }}</div>
@@ -867,21 +927,7 @@
       </div>
     </div>
 
-    {% if card_type == 'kimchi' %}
-    <div class="hero">
-      <div class="kicker">{{ kicker }}</div>
-      <div class="big" style="margin-left:-9px;"><span class="num">{{ hero_value }}</span><span class="unit">{{ hero_unit }}</span>
-        <span class="pill {{ hero_state }}">{{ hero_tag }}</span></div>
-      <div class="insight">{{ insight|safe }}</div>
-    </div>
-    <div class="stats">
-      {% for s in stats %}
-      <div class="stat"><div class="l">{{ s.label }}</div><div class="v">{{ s.value }}</div>
-        {% if s.delta %}<div class="d {{ s.state|default('flat') }}">{{ s.delta }}</div>{% endif %}</div>
-      {% endfor %}
-    </div>
-
-    {% elif card_type == 'daily' %}
+    {% if card_type == 'daily' %}
     <div class="hero" style="margin-top:48px;">
       <div class="kicker">{{ kicker }}</div>
       <div class="big" style="margin-top:14px;"><span class="num" style="font-size:84px;letter-spacing:-1px;">{{ headline }}</span></div>

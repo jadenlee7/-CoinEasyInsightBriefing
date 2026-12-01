@@ -2,7 +2,7 @@
 // ==================
 // CoinEasy 브랜드 v3 카드 렌더러 (2026.11.30 결정 + EN UTC)
 // 메인 오렌지 #FF6A00 · 서브 오렌지 #FF8A1F(상단 바·키커만) · 크림 #FFF8F0 · 잉크 #1A1714
-// 하단 좌측은 업비트 원화 거래대금 상위 3(공식 워드마크). ETF로 대체하지 않는다.
+// 하단 좌측은 업비트 원화 거래대금 상위 3이 기본. 조회 실패 시에만 ETF 자금 흐름으로 폴백.
 // 벤더링된 coineasy_brand/templates/korea_card.html.j2 (card_type='digest')를
 // nunjucks로 렌더 → headless chromium(puppeteer-core)으로 1080×1350 PNG 캡처.
 
@@ -129,6 +129,10 @@ export function fmtPrice(v, kr = false) {
 
 function fmtUsd(v, kr) {
   return fmtPrice(v, kr);
+}
+
+export function fmtKrwKo(v) {
+  return fmtUpbitVolumeKo(v);
 }
 
 export function fmtUpbitVolumeKo(v) {
@@ -313,6 +317,25 @@ function formatObservedTime(kr, timestamp) {
   };
 }
 
+function etfClock(kr, etf) {
+  if (!etf) return null;
+  const iso = etf.updatedAt || etf.updated_at || etf.asOf || etf.fetchedAt;
+  if (iso && !Number.isNaN(new Date(iso).getTime())) return formatObservedTime(kr, iso);
+  const day = String(etf.date || etf.btc?.date || etf.eth?.date || '');
+  const match = day.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const month = Number(match[2]);
+  const date = Number(match[3]);
+  if (kr) return { full: `${match[1]}.${match[2]}.${match[3]}`, short: `${match[2]}/${match[3]}` };
+  return { full: `${MONTH_EN[month - 1]} ${date}, ${match[1]}`, short: `${MONTH_EN[month - 1]} ${date}, ${match[1]}` };
+}
+
+function looseNumber(v) {
+  if (v == null || v === '') return NaN;
+  const n = Number(String(v).replace(/,/g, ''));
+  return Number.isFinite(n) ? n : NaN;
+}
+
 function findCoin(data, symbol) {
   if (!data?.market || !Array.isArray(data.market)) return null;
   const upper = String(symbol || '').toUpperCase();
@@ -463,8 +486,9 @@ export function buildDigestCtx(data, session, lang, _quote) {
     };
   });
 
-  // 하단 좌측: 업비트 원화 거래대금 상위 3이 기본. ETF·다른 거래대금으로 대체하지 않는다.
-  // 공개 API 조회가 실패하면 숫자를 만들지 않고 리터럴 [확인 필요]만 보여 준다.
+  // 하단 좌측: 업비트 원화 거래대금 상위 3이 기본.
+  // 업비트 조회가 실패하고 ETF 데이터가 있으면 ETF 자금 흐름으로 폴백한다.
+  // 둘 다 없을 때만 [확인 필요].
   const upbit = data?.upbitVolume;
   const upbitRows = Array.isArray(upbit?.rows) ? upbit.rows : [];
   let koreaVolRows = [];
@@ -489,17 +513,65 @@ export function buildDigestCtx(data, session, lang, _quote) {
     }).filter(Boolean);
   }
   const upbitOk = Boolean(upbit?.ok && upbit.fetchedAt && koreaVolRows.length > 0);
-  const leftPanelMode = upbitOk ? 'upbit' : 'upbit_missing';
-  const leftTitle = kr ? '업비트 원화 거래대금 상위' : 'Upbit KRW trading volume';
-  const upbitObs = upbitOk ? formatObservedTime(kr, upbit.fetchedAt) : null;
-  const leftBasis = upbitOk
-    ? (kr ? `24시간 누적 · 조회 ${upbitObs.short}` : `24h cumulative · ${upbitObs.short}`)
-    : (kr ? '업비트 공개 API' : 'Upbit public API');
-  const upbitMissing = upbitOk ? '' : '[확인 필요]';
-  const leftFoot = kr
+  const hasEtf = Boolean(data?.etf?.btc || data?.etf?.eth);
+  let leftPanelMode = 'upbit_missing';
+  let leftTitle = kr ? '업비트 원화 거래대금 상위' : 'Upbit KRW trading volume';
+  let leftBasis = kr ? '업비트 공개 API' : 'Upbit public API';
+  let upbitMissing = '';
+  let leftFoot = kr
     ? '업비트 공개 API · 원화 마켓 24시간 누적'
     : 'Upbit public API · KRW markets, 24h cumulative';
-  const etfRows = [];
+  let etfRows = [];
+  let upbitObs = null;
+  let etfObs = null;
+
+  if (upbitOk) {
+    leftPanelMode = 'upbit';
+    upbitObs = formatObservedTime(kr, upbit.fetchedAt);
+    leftBasis = kr ? `24시간 누적 · 조회 ${upbitObs.short}` : `24h cumulative · ${upbitObs.short}`;
+  } else if (hasEtf) {
+    leftPanelMode = 'etf';
+    leftTitle = kr ? '미국 현물 ETF 자금 흐름' : 'US spot ETF net flow';
+    etfObs = etfClock(kr, data.etf);
+    leftBasis = etfObs
+      ? (kr ? `미국 거래일 기준 · ${etfObs.short}` : `US session · ${etfObs.short}`)
+      : (kr ? '직전 완료된 미국 거래일 기준' : 'Latest completed US trading day');
+    const pairs = [
+      { sym: 'BTC', item: data.etf.btc, name: 'Bitcoin' },
+      { sym: 'ETH', item: data.etf.eth, name: 'Ethereum' },
+    ];
+    etfRows = pairs.map(({ sym, item, name }) => {
+      const flow = parseFloat(item?.totalFlow);
+      const valid = !isNaN(flow);
+      const desc = !valid
+        ? (kr ? '집계 대기' : 'Pending')
+        : flow > 0
+          ? (kr ? '현물 ETF 순유입' : 'Spot ETF net inflow')
+          : flow < 0
+            ? (kr ? '현물 ETF 순유출' : 'Spot ETF net outflow')
+            : (kr ? '현물 ETF 보합' : 'Spot ETF flat');
+      return {
+        symbol: sym,
+        logo_file: resolveBundledCoinLogoFile(sym, name, brandDir),
+        logo_data_uri: null,
+        desc,
+        val: valid ? fmtEtfFlow(flow, kr) : '--',
+        state: valid ? pctState(flow) : 'flat',
+        flow: valid ? flow : 0,
+      };
+    });
+    const f0 = etfRows[0]?.flow ?? 0;
+    const f1 = etfRows[1]?.flow ?? 0;
+    if (f0 < 0 && f1 < 0) {
+      leftFoot = kr ? '두 자산 모두 순유출 · 원자료 Farside' : 'Both assets saw net outflows · Source: Farside';
+    } else if (f0 > 0 && f1 > 0) {
+      leftFoot = kr ? '두 자산 모두 순유입 · 원자료 Farside' : 'Both assets saw net inflows · Source: Farside';
+    } else {
+      leftFoot = kr ? '미국 현물 ETF 일간 순유출입 · 원자료 Farside' : 'US spot ETF daily net flow · Source: Farside';
+    }
+  } else {
+    upbitMissing = '[확인 필요]';
+  }
 
   // 하단 우측 패널: 트렌딩 TOP 3 (동일 카드 내 주요 코인 변동률 일치 보장 — B2)
   const trendRows = (data?.trending || []).slice(0, 3).map((t, idx) => {
@@ -565,16 +637,23 @@ export function buildDigestCtx(data, session, lang, _quote) {
   const hero = buildHeroCopy(data, kr);
 
   const timesDiffer = upbitOk && !sameObservedMinute(data?.timestamp, upbit.fetchedAt);
-  const sourcesKo = !upbitOk
-    ? `출처 업비트 · 바이낸스 · CoinGecko · CoinMarketCap · 본문 조회 ${obs.short} · 업비트 거래대금 [확인 필요]`
-    : timesDiffer
+  let sourcesKo;
+  let sourcesEn;
+  if (upbitOk) {
+    sourcesKo = timesDiffer
       ? `출처 업비트 · 바이낸스 · CoinGecko · CoinMarketCap · 본문 조회 ${obs.short} · 업비트 거래대금 조회 ${upbitObs.short}`
       : `출처 업비트 · 바이낸스 · CoinGecko · CoinMarketCap · 조회 ${obs.short}`;
-  const sourcesEn = !upbitOk
-    ? `Sources: Upbit · Binance · CoinGecko · CoinMarketCap · card body ${obs.short} · Upbit volume [확인 필요]`
-    : timesDiffer
+    sourcesEn = timesDiffer
       ? `Sources: Upbit · Binance · CoinGecko · CoinMarketCap · card body ${obs.short} · Upbit volume ${upbitObs.short}`
       : `Sources: Upbit · Binance · CoinGecko · CoinMarketCap · ${obs.short}`;
+  } else if (leftPanelMode === 'etf') {
+    const etfWhen = etfObs ? etfObs.short : '[확인 필요]';
+    sourcesKo = `출처 업비트 · 바이낸스 · CoinGecko · CoinMarketCap · Farside · 본문 조회 ${obs.short} · ETF 기준 ${etfWhen}`;
+    sourcesEn = `Sources: Upbit · Binance · CoinGecko · CoinMarketCap · Farside · card body ${obs.short} · ETF as of ${etfWhen}`;
+  } else {
+    sourcesKo = `출처 업비트 · 바이낸스 · CoinGecko · CoinMarketCap · 본문 조회 ${obs.short} · 업비트 거래대금 [확인 필요]`;
+    sourcesEn = `Sources: Upbit · Binance · CoinGecko · CoinMarketCap · card body ${obs.short} · Upbit volume [확인 필요]`;
+  }
 
   return {
     card_type: 'digest',
@@ -641,6 +720,105 @@ export function buildDigestCtx(data, session, lang, _quote) {
       ? '김치 프리미엄은 국내 원화 가격이 해외 달러 환산 가격보다 비싼 정도예요 (±0.5% 안쪽은 중립).'
       : 'Kimchi premium compares South Korean KRW prices with global USD prices (within ±0.5% is neutral).',
     src_line: kr ? sourcesKo : sourcesEn,
+    nfa_line: kr ? '투자 조언 아님' : 'Not financial advice',
+  };
+}
+
+function moneyKo(v, unit) {
+  const n = looseNumber(v);
+  if (!Number.isFinite(n)) return '--';
+  if (unit === 'krw') return fmtKrwKo(n) || '--';
+  return fmtUsdKo(n);
+}
+
+function moneyEn(v, unit) {
+  const n = looseNumber(v);
+  if (!Number.isFinite(n)) return unit === 'krw' ? '₩--' : '$--';
+  const rounded = Math.round(n).toLocaleString('en-US');
+  return unit === 'krw' ? `₩${rounded}` : `$${rounded}`;
+}
+
+// 김프 카드. 브리핑 카드와 같은 1080×1350 브리핑 시스템.
+export function buildKimchiCtx(data, session, lang) {
+  const kr = lang !== 'en';
+  const kimchi = data?.kimchi;
+  const premium = looseNumber(kimchi?.premium);
+  const hasPremium = Number.isFinite(premium);
+  const state = !hasPremium || Math.abs(premium) <= 0.5 ? 'flat' : premium > 0 ? 'up' : 'down';
+  const premiumText = hasPremium ? fmtPct(premium) : '--';
+  const upbitPrice = kr ? moneyKo(kimchi?.upbitBtcKrw, 'krw') : moneyEn(kimchi?.upbitBtcKrw, 'krw');
+  const globalPrice = kr ? moneyKo(kimchi?.binanceBtcUsd, 'usd') : moneyEn(kimchi?.binanceBtcUsd, 'usd');
+  const rateN = looseNumber(kimchi?.krwRate);
+  const fxValue = Number.isFinite(rateN)
+    ? (kr ? `${Math.round(rateN).toLocaleString('en-US')}원` : `₩${Math.round(rateN).toLocaleString('en-US')}`)
+    : '--';
+
+  let tag;
+  let headline;
+  let subtitle;
+  if (!hasPremium) {
+    tag = kr ? '집계 대기' : 'Pending';
+    headline = kr ? '김치 프리미엄을 확인하는 중이에요' : 'Kimchi premium is still being checked';
+    subtitle = kr
+      ? '업비트 원화 비트코인과 해외 달러 가격을 나란히 두고 차이를 봐요.'
+      : 'Upbit KRW Bitcoin is set next to the global dollar price.';
+  } else if (premium > 0.5) {
+    tag = kr ? '국내 강세 (김프)' : 'Korea premium';
+    headline = kr ? `김치 프리미엄 ${premiumText}, 국내 비트코인이 더 비싸요` : `Kimchi premium ${premiumText}, Korea prices Bitcoin higher`;
+    subtitle = kr
+      ? '업비트 원화 가격이 해외 달러 환산보다 위에 있어요.'
+      : 'Upbit’s KRW price sits above the global dollar price.';
+  } else if (premium < -0.5) {
+    tag = kr ? '국내 약세 (역프)' : 'Korea discount';
+    headline = kr ? `김치 프리미엄 ${premiumText}, 국내 비트코인이 더 싸요` : `Kimchi premium ${premiumText}, Korea prices Bitcoin lower`;
+    subtitle = kr
+      ? '업비트 원화 가격이 해외 달러 환산보다 아래에 있어요.'
+      : 'Upbit’s KRW price sits below the global dollar price.';
+  } else {
+    tag = kr ? '거의 같음' : 'Near parity';
+    headline = kr ? `김치 프리미엄 ${premiumText}, 국내외 가격이 거의 같아요` : `Kimchi premium ${premiumText}, Korea and global prices nearly match`;
+    subtitle = kr
+      ? '업비트와 해외 가격 차이가 ±0.5% 안에 있어요.'
+      : 'The Upbit and global gap is inside ±0.5%.';
+  }
+
+  const obs = formatObservedTime(kr, data?.timestamp);
+  const sessionWord = session?.type === 'evening' ? (kr ? '저녁' : 'EVENING') : (kr ? '아침' : 'MORNING');
+
+  return {
+    card_type: 'kimchi',
+    lang_attr: kr ? 'ko' : 'en',
+    card_w: 1080,
+    card_h: 1350,
+    headline_px: kr ? 42 : 40,
+    subtitle_px: 20,
+    obs_label: kr ? '조회 시각 기준 (KST)' : 'Observed at (UTC)',
+    obs_time: obs.full,
+    kicker: kr ? `코인이지 김프 체크 · ${sessionWord}` : `COINEASY KIMCHI · ${sessionWord}`,
+    headline,
+    subtitle,
+    en_sub: kr ? `Kimchi premium on Bitcoin, Upbit KRW versus the global dollar price.` : '',
+    premium_label: kr ? '김치 프리미엄 · BTC' : 'Kimchi premium · BTC',
+    premium_value: premiumText,
+    premium_tag: tag,
+    premium_state: state,
+    premium_note: kr ? '±0.5% 안쪽은 중립으로 봐요.' : 'Within ±0.5% is treated as neutral.',
+    fx_label: kr ? '원·달러 환율 · USDT' : 'KRW per USDT',
+    fx_value: fxValue,
+    fx_note: kr ? '업비트 USDT 체결가' : 'Upbit USDT last price',
+    compare_title: kr ? '국내외 비트코인 가격' : 'Bitcoin, Korea and global',
+    compare_basis: kr ? '같은 시각의 업비트·바이낸스 비교' : 'Upbit and Binance at the same check',
+    upbit_name: kr ? '업비트' : 'Upbit',
+    binance_name: kr ? '바이낸스' : 'Binance',
+    upbit_price: upbitPrice,
+    global_price: globalPrice,
+    note_label: kr ? '참고' : 'Note',
+    note_body: kr
+      ? '김치 프리미엄은 국내 원화 가격이 해외 달러 환산 가격보다 비싼 정도예요.'
+      : 'Kimchi premium is how much the Korean won price exceeds the global dollar price.',
+    src_line: kr
+      ? `출처 업비트 · 바이낸스 · 조회 ${obs.short}`
+      : `Sources: Upbit · Binance · ${obs.short}`,
     nfa_line: kr ? '투자 조언 아님' : 'Not financial advice',
   };
 }
