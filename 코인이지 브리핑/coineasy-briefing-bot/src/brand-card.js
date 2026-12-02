@@ -354,7 +354,7 @@ function buildHeroCopy(data, kr) {
       subtitle: kr
         ? '주요 5개 코인의 24시간 변동률과 국내외 가격 차이를 한눈에 정리했어요.'
         : 'Tracking 24h moves across top five assets and South Korean spot flows.',
-      enSub: kr ? 'Daily snapshot of major crypto prices, sentiment, and Korea spot flows.' : '',
+      enSub: '',
     };
   }
 
@@ -417,16 +417,8 @@ function buildHeroCopy(data, kr) {
       : `Major assets traded mixed (${upCount} up, ${downCount} down) while ${kimchiEn}`;
   }
 
-  let enSub = '';
-  if (kr) {
-    const verb = btcChg < 0 ? 'falls' : btcChg > 0 ? 'gains' : 'holds';
-    const kPhrase = !hasKimchi || Math.abs(premium) <= 0.5
-      ? `Korea premium stays flat at ${fmtPct(hasKimchi ? premium : 0)}`
-      : premium > 0.5
-        ? `Korea premium stands at ${fmtPct(premium)}`
-        : `Korea discount stands at ${fmtPct(premium)}`;
-    enSub = `Bitcoin ${verb} ${Math.abs(btcChg).toFixed(2)}% over 24h as ${kPhrase}.`;
-  }
+  // 승민 12/2: 영어판이 따로 있어 한국어판 부제 아래 영어 요약 줄은 빼는 쪽이 깔끔하다.
+  const enSub = '';
 
   return { headline, subtitle, enSub };
 }
