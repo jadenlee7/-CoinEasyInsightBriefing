@@ -2,6 +2,8 @@
  * 코인이지 데일리 브리핑 - 텔레그램 발송 모듈
  */
 
+import { spaceAfterLinks } from './link-spacing.js';
+
 const TELEGRAM_API = 'https://api.telegram.org/bot';
 
 export async function sendTelegramMessage(text, chatId, botToken) {
@@ -11,6 +13,7 @@ export async function sendTelegramMessage(text, chatId, botToken) {
   }
 
   const url = `${TELEGRAM_API}${botToken}/sendMessage`;
+  text = spaceAfterLinks(text); // 'squid.inc에서' -> 'squid.inc 에서' (조사가 붙으면 텔레그램 자동 링크가 깨진다)
 
   // 텔레그램 메시지 길이 제한 (4096자)
   const messages = splitMessage(text, 4000);
