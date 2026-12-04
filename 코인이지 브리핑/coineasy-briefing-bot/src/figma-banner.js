@@ -24,6 +24,7 @@ import { existsSync } from 'fs';
 import { createCanvas, loadImage, registerFont } from 'canvas';
 import { renderCanvasBanner, getTimeLabel } from './canvas-banner.js';
 import { renderDigestCard } from './brand-card.js';
+import { spaceAfterLinks } from './link-spacing.js';
 
 // ============================================================
 // 설정
@@ -589,6 +590,7 @@ export async function exportFigmaBanner(data) {
 // 텔레그램: 이미지 + 캡션 발송
 // ============================================================
 export async function sendTelegramPhoto(imageBuffer, caption, chatId, botToken) {
+           caption = spaceAfterLinks(caption); // 링크 뒤 한국어 띄어쓰기
            if (!botToken || !chatId || !imageBuffer) {
                         console.error('[텔레그램] 필수 파라미터 누락 (botToken/chatId/imageBuffer)');
                         return false;

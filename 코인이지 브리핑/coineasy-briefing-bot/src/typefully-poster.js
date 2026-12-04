@@ -11,6 +11,7 @@
 
 // Using global fetch (Node 18+)
 
+import { spaceAfterLinks } from './link-spacing.js';
 import { composeVerifiedMentionsFromText } from './social-composer.js';
 
 const API_BASE = 'https://api.typefully.com';
@@ -119,6 +120,7 @@ function buildPlatformsPayload(text, options = {}) {
             // Keep the root post link-free. Only X receives the acquisition reply.
             posts.push({ text: canonicalXReply });
         }
+        for (const post of posts) if (typeof post.text === 'string') post.text = spaceAfterLinks(post.text); // 링크 뒤 한국어 띄어쓰기
         platformsPayload[platform] = { enabled: true, posts };
     }
 
