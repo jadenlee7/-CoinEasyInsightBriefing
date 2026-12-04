@@ -13,6 +13,21 @@ import {
 } from './typefully-poster.js';
 import { composeEnglishDigest } from './social-composer.js';
 
+// 빌더 계약 테스트는 Threads 켜진 상태로 검증 (운영 기본은 Threads 제외 — 아래 별도 테스트)
+process.env.TYPEFULLY_THREADS_ENABLED = 'true';
+
+test('Threads is excluded from Typefully by default', () => {
+  const saved = process.env.TYPEFULLY_THREADS_ENABLED;
+  delete process.env.TYPEFULLY_THREADS_ENABLED;
+  try {
+    const body = buildTypefullyDraftPayload('hello', { nowMs: Date.UTC(2026, 11, 4) });
+    assert.equal(body.platforms.threads, undefined);
+    assert.ok(body.platforms.x && body.platforms.linkedin);
+  } finally {
+    process.env.TYPEFULLY_THREADS_ENABLED = saved;
+  }
+});
+
 const originalFetch = globalThis.fetch;
 const originalEnv = {
   TYPEFULLY_API_KEY: process.env.TYPEFULLY_API_KEY,
