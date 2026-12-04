@@ -95,8 +95,12 @@ function buildPlatformsPayload(text, options = {}) {
         ? xMentionsText.trim()
         : null;
     const platformsPayload = {};
+    // 2026-12-04: Threads 는 OAuth 실패 반복으로 Typefully 발행에서 제외.
+    // TYPEFULLY_THREADS_ENABLED=true 로 복구.
+    const threadsOn = String(process.env.TYPEFULLY_THREADS_ENABLED || '').toLowerCase() === 'true';
+    const activePlatforms = platforms.filter((p) => p !== 'threads' || threadsOn);
 
-    for (const platform of platforms) {
+    for (const platform of activePlatforms) {
         const primaryPost = { text };
         if (mediaIds && mediaIds.length > 0) {
             // v1 API returns URL strings, v2 returns IDs.
