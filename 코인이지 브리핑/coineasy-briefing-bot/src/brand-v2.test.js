@@ -300,6 +300,96 @@ test('fngNeedle: 0/50/100 좌표', () => {
   assert.deepEqual(fngNeedle(100), { x2: 125, y2: 80 });
 });
 
+// ─── KO 부제 아래 영어 한 줄 제거 / EN 요약은 subtitle 유지 ─
+const REMOVED_KO_EN_LINE = 'Bitcoin falls 3.48% over 24h as Korea premium stays flat at +0.02%.';
+
+function assertNoKoreanEnglishSummary(ctx) {
+  assert.equal(ctx.lang_attr, 'ko');
+  assert.equal(ctx.en_sub, '');
+  assert.ok(!ctx.subtitle.includes('Bitcoin'));
+  assert.ok(!JSON.stringify(ctx).includes(REMOVED_KO_EN_LINE));
+  assert.ok(!JSON.stringify(ctx).includes('Korea premium stays'));
+  assert.ok(!JSON.stringify(ctx).includes('Daily snapshot of major crypto'));
+}
+
+test('digest v3: 한국어 카드는 부제 아래 영어 요약이 없고, 영어 카드 요약은 subtitle에 남는다', async () => {
+  const brandDir = resolveBrandDir();
+  const tpl = await readFile(path.join(brandDir, 'templates', 'korea_card.html.j2'), 'utf8');
+  const digestBody = tpl.slice(tpl.indexOf("card_type == 'digest'"), tpl.indexOf('{% else %}'));
+  assert.match(digestBody, /justify-content:\s*space-between/);
+  assert.ok(!digestBody.includes('en_sub'), 'digest template no longer prints the English summary slot');
+  assert.ok(!digestBody.includes('en-sub'), 'digest template has no English-summary class or spacer');
+  const hero = digestBody.slice(digestBody.indexOf('class="hero-copy"'), digestBody.indexOf('class="easyboy"'));
+  assert.match(hero, /<p class="subtitle">\{\{ subtitle \}\}<\/p>\s*<\/div>/);
+  assert.ok(!/spacer|flex-grow:\s*1/i.test(hero), 'hero does not keep an empty spacer where the English line was');
+
+  const env = new nunjucks.Environment(null, { autoescape: true });
+  const upbitData = { ...fixture, etf: null, upbitVolume };
+
+  const kr = buildDigestCtx(upbitData, session, 'kr', null);
+  assertNoKoreanEnglishSummary(kr);
+  assert.equal(kr.subtitle, '주요 코인 5종이 24시간 동안 나란히 내렸고, 국내외 가격 차이는 거의 없어요.');
+  const krHtml = env.renderString(tpl, {
+    assets: 'file:///assets',
+    ...kr,
+    en_sub: REMOVED_KO_EN_LINE,
+  });
+  assert.match(krHtml, /주요 코인 5종이 24시간 동안 나란히 내렸고/);
+  assert.ok(!krHtml.includes('class="en-sub"'));
+  assert.ok(!krHtml.includes(REMOVED_KO_EN_LINE));
+  assert.ok(!krHtml.includes('Bitcoin falls'));
+
+  const en = buildDigestCtx(upbitData, session, 'en', null);
+  assert.equal(en.lang_attr, 'en');
+  assert.equal(en.en_sub, '');
+  assert.equal(en.subtitle, 'All five major assets fell over 24h while Korea traded in line with global prices.');
+  assert.equal(en.headline, 'Bitcoin slips to $59,521 in extreme fear');
+  const enHtml = env.renderString(tpl, { assets: 'file:///assets', ...en });
+  assert.match(enHtml, /All five major assets fell over 24h while Korea traded in line with global prices\./);
+  assert.match(enHtml, /Bitcoin slips to \$59,521 in extreme fear/);
+  assert.ok(!enHtml.includes('class="en-sub"'));
+  assert.ok(!/[가-힣]/.test(enHtml), 'EN render has no Korean');
+
+  const allUp = {
+    ...fixture,
+    market: fixture.market.map(c => ({ ...c, change24h: '1.20' })),
+  };
+  const krUp = buildDigestCtx(allUp, session, 'kr', null);
+  const enUp = buildDigestCtx(allUp, session, 'en', null);
+  assertNoKoreanEnglishSummary(krUp);
+  assert.equal(krUp.subtitle, '주요 코인 5종이 24시간 동안 나란히 올랐고, 국내외 가격 차이는 거의 없어요.');
+  assert.equal(enUp.subtitle, 'All five major assets rose over 24h while Korea traded in line with global prices.');
+  assert.equal(enUp.en_sub, '');
+
+  const mixed = {
+    ...fixture,
+    market: fixture.market.map(c => ({
+      ...c,
+      change24h: c.symbol === 'ETH' || c.symbol === 'SOL' ? '1.10' : '-1.10',
+    })),
+  };
+  const krMixed = buildDigestCtx(mixed, session, 'kr', null);
+  const enMixed = buildDigestCtx(mixed, session, 'en', null);
+  assertNoKoreanEnglishSummary(krMixed);
+  assert.equal(krMixed.subtitle, '주요 코인 5종 중 2종 상승·3종 하락으로 엇갈렸고, 국내외 가격 차이는 거의 없어요.');
+  assert.equal(enMixed.subtitle, 'Major assets traded mixed (2 up, 3 down) while Korea traded in line with global prices.');
+  assert.equal(enMixed.en_sub, '');
+
+  const premium = buildDigestCtx({
+    ...fixture,
+    kimchi: { premium: '1.20', krwRate: '1,357' },
+  }, session, 'kr', null);
+  assertNoKoreanEnglishSummary(premium);
+  assert.match(premium.subtitle, /국내 가격은 해외보다 \+1\.20% 높아요\./);
+
+  const emptyKr = buildDigestCtx({}, session, 'kr', null);
+  const emptyEn = buildDigestCtx({}, session, 'en', null);
+  assert.equal(emptyKr.en_sub, '');
+  assert.equal(emptyKr.subtitle, '주요 5개 코인의 24시간 변동률과 국내외 가격 차이를 한눈에 정리했어요.');
+  assert.equal(emptyEn.en_sub, '');
+  assert.equal(emptyEn.subtitle, 'Tracking 24h moves across top five assets and South Korean spot flows.');
+});
+
 // ─── 템플릿: digest v3 브랜치 렌더 + 기존 브랜치 하위호환 ─
 test('템플릿: digest v3 브랜치 렌더 결과 브랜드 가이드북 규약 준수', async () => {
   const brandDir = resolveBrandDir();

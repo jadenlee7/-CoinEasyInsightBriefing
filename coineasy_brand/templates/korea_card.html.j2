@@ -109,13 +109,6 @@
     line-height: 1.38;
     margin-top: 10px;
   }
-  .en-sub {
-    font-size: 17px;
-    font-weight: 400;
-    color: var(--weak);
-    line-height: 1.35;
-    margin-top: 6px;
-  }
   .easyboy {
     width: 124px;
     height: 124px;
@@ -524,7 +517,6 @@
         <div class="kicker">{{ kicker }}</div>
         <h1 class="headline">{{ headline }}</h1>
         <p class="subtitle">{{ subtitle }}</p>
-        {% if en_sub %}<div class="en-sub">{{ en_sub }}</div>{% endif %}
       </div>
       <img class="easyboy" src="{{ assets }}/brand/{{ easyboy_file|default('easyboy-2026-reading.png') }}" alt="{{ easyboy_alt|default('EasyBoy') }}">
     </section>
