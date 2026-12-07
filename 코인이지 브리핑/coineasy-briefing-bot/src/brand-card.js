@@ -417,7 +417,10 @@ function buildHeroCopy(data, kr) {
       : `Major assets traded mixed (${upCount} up, ${downCount} down) while ${kimchiEn}`;
   }
 
-  // 승민 12/2: 영어판이 따로 있어 한국어판 부제 아래 영어 요약 줄은 빼는 쪽이 깔끔하다.
+  // enSub was the English one-liner under the Korean subtitle only.
+  // lang === 'en' never used it: the English card's summary is `subtitle`.
+  // 승민: 영어판이 따로 있으므로 한국어판에서는 이 줄을 넣지 않는다.
+  // The digest template does not render this field, so an empty string cannot leave a gap.
   const enSub = '';
 
   return { headline, subtitle, enSub };
@@ -425,6 +428,7 @@ function buildHeroCopy(data, kr) {
 
 // ─── digest v3 컨텍스트 빌더 ───────────────────────────
 export function buildDigestCtx(data, session, lang, _quote) {
+  // KO/EN split: only lang === 'en' is the English card. 'kr' and any other value stay Korean.
   const kr = lang !== 'en';
   const brandDir = resolveBrandDir();
   const btc = findCoin(data, 'BTC');
