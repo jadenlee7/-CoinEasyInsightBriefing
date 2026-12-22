@@ -160,12 +160,36 @@ export function buildFallbackTelegramBriefing(data) {
 }
 
 
+/**
+ * 같은 시황이라도 아침 8시와 저녁 6시, 평일과 주말은 읽는 맥락이 다르다.
+ * 한국 시간 기준으로 LLM에 줄 시점 안내를 만든다. (미국 공휴일은 다루지 않으므로 개장 여부를 단정하지 않게 한다)
+ */
+export function briefingTimeGuide(now = new Date()) {
+  const kst = new Date(now.getTime() + 9 * 3600 * 1000);
+  const day = kst.getUTCDay(); // 0=일 ... 6=토
+  const morning = kst.getUTCHours() < 12;
+  const weekend = day === 0 || day === 6;
+  const lines = [
+    morning
+      ? '한국 시간 아침 글. 밤사이 움직임을 정리하고 오늘 지켜볼 지점을 짚는다. 첫 줄 요약도 아침 시점으로 쓴다.'
+      : '한국 시간 저녁 글. 오늘 낮 동안의 흐름을 마감하듯 정리하고 오늘 밤 지켜볼 지점을 짚는다. "좋은 아침", "오늘 하루 시작" 같은 아침 표현 금지.',
+  ];
+  if (weekend) lines.push('주말 글. 출근·퇴근 표현을 쓰지 말고, 거래가 얇은 주말 시장이라는 맥락으로 쓴다.');
+  if (day === 0 || (day === 6 && !morning)) lines.push('오늘은 미국 증시와 ETF가 쉬는 날. ETF 수치는 "직전 거래일 기준"으로 쓰고 오늘 밤 미국장 개장을 언급하지 않는다.');
+  if (day === 1 && morning) lines.push('밤사이 미국 증시와 ETF는 쉬었다. ETF 수치는 "직전 거래일 기준"으로 쓴다.');
+  lines.push('미국 공휴일 여부는 확인되지 않았으므로 오늘 밤 미국장이 열린다고 단정하지 않는다.');
+  return lines.map(l => `- ${l}`).join('\n');
+}
+
 export async function generateTelegramBriefing(data) {
   console.log('[브리핑 생성] 텔레그램 브리핑 작성 중...');
 
   const dataPrompt = `
 오늘 날짜: ${data.dateKST}
 수집 시각: ${data.timestamp}
+
+=== 발행 시점 (문장 톤에만 반영하고 이 안내문은 출력하지 말 것) ===
+${briefingTimeGuide()}
 
 === 주요 코인 시세 ===
 ${data.market ? data.market.map(c =>
