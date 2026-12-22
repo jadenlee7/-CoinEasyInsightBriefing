@@ -9,7 +9,7 @@ import nunjucks from 'nunjucks';
 // generator.js는 모듈 로드 시 Anthropic 클라이언트를 만들므로 더미 키 주입
 process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'test-dummy-key';
 
-const { BRIEFING_FOOTER_HTML, buildFallbackTelegramBriefing } = await import('./generator.js');
+const { BRIEFING_FOOTER_HTML, briefingTimeGuide, buildFallbackTelegramBriefing } = await import('./generator.js');
 const {
   composeEnglishDigest,
   formatCashtag,
@@ -536,4 +536,18 @@ test('공식 코인 로고 하이드레이터: 로컬 미번들 종목(EUL·EVAA
   const sampleDigestText = composeEnglishDigest(sampleData, session);
   const mentions = composeVerifiedMentionsFromText(sampleDigestText);
   assert.equal(mentions, 'Ecosystems in focus: @Official_Upbit @eulerfinance @Tether_to @pudgypenguins');
+});
+
+test('시황 시점 안내: 한국 시간대와 요일에 맞는다', () => {
+  const at = iso => briefingTimeGuide(new Date(iso));
+  const tueAm = at('2026-12-22T08:00:00+09:00');
+  assert.match(tueAm, /아침 글/);
+  assert.doesNotMatch(tueAm, /주말 글|직전 거래일/);
+  assert.match(at('2026-12-22T18:00:00+09:00'), /저녁 글/);
+  // 토요일 아침은 금요일 미국장 직후라 ETF가 최신이다
+  const satAm = at('2026-12-19T08:00:00+09:00');
+  assert.match(satAm, /주말 글/);
+  assert.doesNotMatch(satAm, /직전 거래일/);
+  assert.match(at('2026-12-20T18:00:00+09:00'), /주말 글[\s\S]*쉬는 날/);
+  assert.match(at('2026-12-21T08:00:00+09:00'), /밤사이 미국 증시와 ETF는 쉬었다/);
 });
