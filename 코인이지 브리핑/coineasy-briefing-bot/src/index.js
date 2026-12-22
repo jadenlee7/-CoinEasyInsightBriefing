@@ -7,6 +7,7 @@
 // 2. AI 텍스트 브리핑 생성 → 텔레그램 공지방 포스팅
 // 3. YouTube Shorts 생성 → 업로드
 
+import { briefingChannelMuted } from './channel-market.js';
 import cron from 'node-cron';
 import { writeFile, mkdir } from 'fs/promises';
 import { existsSync } from 'fs';
@@ -98,6 +99,7 @@ async function runBriefingPipeline() {
     const targetChatId = CONFIG.channelId || CONFIG.chatId;
     let savedBannerBuffer = null;  // Step 4 Typefully에서도 사용
     let posted = false;
+    const channelMuted = briefingChannelMuted();
     try {
       const bannerResult = await exportFigmaBanner(data);
       if (bannerResult && bannerResult.buffer) {
@@ -106,6 +108,8 @@ async function runBriefingPipeline() {
         if (DIGEST_V2_DRYRUN) {
           console.log(`  🧪 DIGEST_V2_DRYRUN — 텔레그램 발송 스킵 (렌더 파일: ${bannerResult.filename})`);
           posted = true; // 텍스트 fallback 발송도 막는다
+        } else if (channelMuted) {
+          console.log('  🔕 공지방 시황 4개 편성 — 텔레그램 쉼 (소셜은 그대로 발행)');
         } else if (targetChatId && CONFIG.botToken) {
           // 배너 사진 + 브리핑을 캡션으로 합쳐서 한 포스트로 발송 (parse_mode HTML)
           const photoSent = await sendTelegramPhoto(
@@ -125,7 +129,7 @@ async function runBriefingPipeline() {
     }
 
     // 배너 발송이 안 됐으면(배너 실패 등) 텍스트만이라도 발송 (누락 방지)
-    if (!posted && !DIGEST_V2_DRYRUN && tgCaption && targetChatId && CONFIG.botToken) {
+    if (!posted && !channelMuted && !DIGEST_V2_DRYRUN && tgCaption && targetChatId && CONFIG.botToken) {
       const textSent = await sendTelegramMessage(tgCaption, targetChatId, CONFIG.botToken);
       console.log(`  ${textSent ? '✅' : '❌'} 브리핑 텍스트만 공지방 발송 (배너 fallback)`);
     }
