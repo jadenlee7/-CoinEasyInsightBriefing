@@ -689,8 +689,9 @@ function selectDigestEasyBoy(btc, hasFg, fgNum, session, brandDir) {
     candidate = 'easyboy-2026-detective.png';
     alt = 'EasyBoy Market Detective';
   } else if (session?.type === 'morning') {
-    candidate = 'easyboy-2026-wave.png';
-    alt = 'EasyBoy Morning Wave';
+    // 새 컷(2026-12-22): 아침 브리핑은 뉴스 앵커
+    candidate = 'easyboy-2026-anchor.png';
+    alt = 'EasyBoy Morning News Anchor';
   } else if (hasFg && fgNum > 30) {
     candidate = 'easyboy-2026-scientist.png';
     alt = 'EasyBoy Research';
