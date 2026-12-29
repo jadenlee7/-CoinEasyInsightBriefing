@@ -52,6 +52,14 @@ function coinMonogram(symbol) {
   return (clean || '--').slice(0, 4);
 }
 
+export function coinDisplayName(symbol, name) {
+  const ticker = String(symbol || '').trim().toUpperCase();
+  const label = String(name || '').trim();
+  if (!label) return '';
+  if (label.toUpperCase() === ticker || label.toUpperCase() === `$${ticker}`) return '';
+  return label;
+}
+
 // 시스템 chromium 경로 (로컬 개발 폴백). 프로덕션은 아래 @sparticuz/chromium 사용.
 function resolveChromium() {
   const candidates = [
@@ -513,6 +521,7 @@ export function buildDigestCtx(data, session, lang, _quote) {
     return {
       symbol: sym,
       name: kr ? MAJOR_NAMES_KO[sym] : (c?.name || MAJOR_NAMES_EN[sym]),
+      display_name: coinDisplayName(sym, kr ? MAJOR_NAMES_KO[sym] : (c?.name || MAJOR_NAMES_EN[sym])),
       logo_file: logoFile,
       logo_data_uri: logoDataUri,
       monogram: coinMonogram(sym),
@@ -749,8 +758,8 @@ export function buildDigestCtx(data, session, lang, _quote) {
     card_h: 1350,
     easyboy_file: easyboyPose.file,
     easyboy_alt: easyboyPose.alt,
-    headline_px: kr ? 42 : 44,
-    subtitle_px: 20,
+    headline_px: kr ? 44 : 46,
+    subtitle_px: 21,
     period_w: kr ? 46 : 30,
     badge_flag: false,
     series: kr ? '데일리 브리핑' : 'DAILY BRIEFING',
@@ -830,9 +839,35 @@ async function fitDigestLayout(page) {
         el.style.fontSize = `${size}px`;
       }
     };
-    shrink(document.querySelector('.headline'), 28);
-    shrink(document.querySelector('.subtitle'), 15);
-    document.querySelectorAll('.m-name, .nm, .m-price, .mm .val').forEach((el) => shrink(el, 12));
+    const lineCount = (el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length;
+    };
+    const lastLineWords = (el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const rects = [...range.getClientRects()];
+      if (rects.length < 2) return 2;
+      const lastTop = rects[rects.length - 1].top;
+      return rects.filter((rect) => Math.abs(rect.top - lastTop) < 2).length;
+    };
+    const balance = (el) => {
+      if (!el) return;
+      const words = el.textContent.trim().split(/\s+/);
+      if (words.length < 3 || lineCount(el) < 2 || lastLineWords(el) > 1) return;
+      const html = el.innerHTML;
+      const lastSpace = html.lastIndexOf(' ');
+      if (lastSpace < 0) return;
+      const prevSpace = html.lastIndexOf(' ', lastSpace - 1);
+      if (prevSpace < 0) return;
+      el.innerHTML = `${html.slice(0, prevSpace)}<br>${html.slice(prevSpace + 1)}`;
+    };
+    shrink(document.querySelector('.headline'), 30);
+    shrink(document.querySelector('.subtitle'), 16);
+    balance(document.querySelector('.headline'));
+    balance(document.querySelector('.subtitle'));
+    document.querySelectorAll('.m-name, .m-price, .mm .val').forEach((el) => shrink(el, 13));
   });
 }
 

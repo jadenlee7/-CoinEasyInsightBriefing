@@ -68,6 +68,8 @@ test('editorial header uses the official transparent Main Orange wordmark', asyn
   assert.doesNotMatch(generator, /imageSmoothingEnabled = false/);
   assert.match(generator, /@coineasy_official/);
   assert.doesNotMatch(generator, /@coiniseasy/);
+  assert.match(generator, /if \(payload\.privatePreview\) drawText\(ctx, '검토용 미리보기'/);
+  assert.match(generator, /payload\.privatePreview \? '비공개 렌더 검증용/);
   const official = await readFile(
     new URL('../../../coineasy_brand/assets/brand/coineasy-logo-2026.svg', import.meta.url),
   );

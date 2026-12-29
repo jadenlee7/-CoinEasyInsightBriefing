@@ -558,8 +558,9 @@ test('digest v2: 긴 헤드라인과 긴 토큰 이름을 자르지 않고 템�
   en.subtitle = 'All five major assets fell over 24h while Korea traded in line with global prices and liquidity stayed thin.';
   const html = env.renderString(tpl, { assets: 'file:///assets', ...en });
   assert.match(html, /Bitcoin slips to \$59,521 in extreme fear after a long overnight selloff across majors/);
-  assert.match(html, /World Liberty Financial Governance Token/);
+  assert.ok(!html.includes('World Liberty Financial Governance Token'), 'bottom pair drops long token names');
   assert.match(html, /\$WLFI/);
+  assert.ok(!html.includes('$XRP</span>\n          <span class="m-name">XRP</span>'), 'majors hide a name that only repeats the ticker');
   assert.ok(html.includes('keep-all'));
 });
 

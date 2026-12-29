@@ -74,6 +74,7 @@ test('native renderer draws six full-size private scenes with bundled fonts', as
     englishSubtitle(fixture.editorial, 0, fixture.editorial.headline),
     fixture.editorial.subtitlesEn[0],
   );
+  assert.equal(englishSubtitle({ headline: '비트코인 확인' }, 0, '비트코인 확인'), '');
   for (const start of SCENE_STARTS) {
     const canvas = renderFrame(fixture, start + 1);
     assert.equal(canvas.width, 1080);
