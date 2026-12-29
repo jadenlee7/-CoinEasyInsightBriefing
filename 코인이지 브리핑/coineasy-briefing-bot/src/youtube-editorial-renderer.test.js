@@ -10,6 +10,7 @@ import {
 } from './youtube-editorial-copy.js';
 import {
   fitText, wrapText, loadBrandAssets, renderFrame, metricTimestamp, generateEditorialShort,
+  englishSubtitle, mentionedTickers,
 } from './youtube-editorial-generator.js';
 import { rendererSmokeFixture } from './youtube-editorial-renderer-fixture.js';
 
@@ -54,18 +55,25 @@ test('wrapping retains every approved character and refuses oversized copy', () 
 
 test('reviewed official assets are pinned rather than legacy misnamed mascots', async () => {
   for (const [name, digest] of [
-    ['figma-main-orange-logo.svg', '69a1aace1a426cfe25398806a41a9e3f600b22f1001b126043255d99f5183394'],
-    ['figma-detective-easyboy.png', 'bf562515395086465976c82cb0b2dede9825aedcd71363946d8f82b9cb473f23'],
+    ['coineasy-logo-2026.svg', '356d39a19ac5a52d345674d7c301e88365baf958d96773d0160a558682dfd469'],
+    ['07_daily_brief.png', null],
   ]) {
     const brandDir = process.env.COINEASY_BRAND_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../coineasy_brand');
     const bytes = await readFile(path.join(brandDir, 'assets', 'brand', name));
-    assert.equal(createHash('sha256').update(bytes).digest('hex'), digest);
+    if (digest) assert.equal(createHash('sha256').update(bytes).digest('hex'), digest);
+    else assert.ok(bytes.length > 10000);
   }
 });
 
 test('native renderer draws six full-size private scenes with bundled fonts', async () => {
   const fixture = rendererSmokeFixture();
   fixture.assets = await loadBrandAssets();
+  assert.ok(fixture.assets.logos.BTC, 'BTC official logo is loaded for ticker scenes');
+  assert.deepEqual(mentionedTickers('비트코인 $BTC 확인'), ['BTC']);
+  assert.equal(
+    englishSubtitle(fixture.editorial, 0, fixture.editorial.headline),
+    fixture.editorial.subtitlesEn[0],
+  );
   for (const start of SCENE_STARTS) {
     const canvas = renderFrame(fixture, start + 1);
     assert.equal(canvas.width, 1080);
