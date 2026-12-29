@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas';
 import * as CFG from './youtube-shorts-config.js';
 import { fmtUsdKo } from './brand-card.js';
+import { loadLegacyBrandAssets, renderLegacyFrame } from './youtube-editorial-legacy.js';
 import {
   assertTtsDuration, assertSceneTtsDurations, buildNarrationSegments,
   sceneForTime, SCENE_DURATIONS, SCENE_STARTS,
@@ -129,6 +130,7 @@ function line(ctx, x, y, width, color = '#DFCFC5', height = 2) {
 }
 
 function drawText(ctx, value, x, y, size = 42, weight = 'Bold', color = V2.ink, maxWidth = 1010 - x) {
+  ensureFonts();
   const text = compact(value);
   font(ctx, size, weight);
   if (ctx.measureText(text).width > maxWidth) throw new Error(`쇼츠 텍스트가 안전 영역을 넘습니다: ${text}`);
@@ -160,6 +162,7 @@ function fillCard(ctx, x, y, w, h, r = 28) {
 
 // Full text is retained. Never silently truncate an approved fact or disclaimer.
 function wrapText(ctx, value, maxWidth) {
+  ensureFonts();
   const source = compact(value);
   const lines = [];
   let current = '';
@@ -286,147 +289,150 @@ function drawMascotInCard(ctx, payload, persona, x, y, w, h, width = 210) {
   drawMascot(ctx, payload.assets, x + w - width - 28, y + h - mascotH - 20, width, persona);
 }
 
-function drawMarketCard(ctx, payload, metrics, { x, y, w, h, persona, sourceLabel, mascot = true }) {
-  fillCard(ctx, x, y, w, h, 32);
-  if (h < 520) {
-    const btcPad = drawTickerLogo(ctx, payload.assets, 'BTC', x + 36, y + 28, 48);
-    drawText(ctx, '$BTC', x + 36 + btcPad, y + 64, 30, 'Bold', V2.ink, 300);
-    drawText(ctx, displayMetricValue(metrics[0]), x + 36, y + 148, 64, 'ExtraBold', V2.orange, w - 84);
-    const rowTop = y + 188;
-    const rowH = Math.max(72, (h - 220) / 2);
-    metrics.slice(1, 3).forEach((metric, index) => {
-      const rowY = rowTop + index * rowH;
-      line(ctx, x + 36, rowY, w - 72, V2.line, 2);
-      drawText(ctx, metric.label, x + 36, rowY + Math.min(56, rowH - 16), 28, 'Bold', V2.ink, 360);
-      drawText(ctx, metric.value, x + w - 180, rowY + Math.min(56, rowH - 16), 32, 'ExtraBold', V2.orange, 140);
-    });
-    return;
+const MASCOT_SLOT = Object.freeze({ x: 792, y: 146, w: 216 });
+const PUBLISHER_NAMES = Object.freeze({
+  'fsc.go.kr': '금융위원회',
+  'fss.or.kr': '금융감독원',
+  'bok.or.kr': '한국은행',
+  'moef.go.kr': '기획재정부',
+});
+
+function publisherName(payload) {
+  const label = compact(payload.editorial?.sourceLabel);
+  return PUBLISHER_NAMES[label] || label;
+}
+
+function narrationText(payload, sceneIndex) {
+  const segments = payload.editorial?.voiceoverSegmentsKo;
+  if (!Array.isArray(segments) || typeof segments[sceneIndex] !== 'string') return '';
+  return compact(segments[sceneIndex]);
+}
+
+function subtitleCopy(payload, sceneIndex) {
+  const sceneText = compact(sceneKorean(payload.editorial, sceneIndex));
+  const narration = narrationText(payload, sceneIndex);
+  const ko = narration && narration !== sceneText ? narration : '';
+  const en = ko ? englishSubtitle(payload.editorial, sceneIndex, ko) : '';
+  return { ko, en };
+}
+
+function mascotBox(payload, persona) {
+  const image = payload.assets?.easyboys?.[persona] || payload.assets?.easyboy;
+  const h = image ? MASCOT_SLOT.w * image.height / image.width : 0;
+  return { x: MASCOT_SLOT.x, y: MASCOT_SLOT.y, w: MASCOT_SLOT.w, h };
+}
+
+function textCardHeight(ctx, text, maxWidth) {
+  const fitted = fitText(ctx, formatTickerMentions(text), { size: 52, minSize: 32, maxWidth, maxLines: 6 });
+  return { fitted, h: 56 + fitted.lines.length * fitted.size * 1.28 + 36 };
+}
+
+function marketCardHeight(ctx, payload, metrics) {
+  const context = compact(payload.editorial?.marketContext);
+  let h = 40;
+  if (context) {
+    const fitted = fitText(ctx, formatTickerMentions(context), { size: 34, minSize: 26, maxWidth: 860, maxLines: 3 });
+    h += fitted.lines.length * fitted.size * 1.28 + 18;
   }
-  const textW = mascot ? w - 280 : w - 84;
-  const btcPad = drawTickerLogo(ctx, payload.assets, 'BTC', x + 36, y + 36, 58);
-  drawText(ctx, '$BTC', x + 36 + btcPad, y + 80, 34, 'Bold', V2.ink, 360);
-  drawText(ctx, displayMetricValue(metrics[0]), x + 36, y + 188, 88, 'ExtraBold', V2.orange, textW);
-  drawText(ctx, `기준 ${metricTimestamp(metrics[0].as_of)}`, x + 36, y + 242, 28, 'Medium', V2.muted, textW);
-  const rowTop = y + 286;
-  const rowBottom = y + h - 78;
-  const rowH = Math.max(120, (rowBottom - rowTop) / 2);
+  h += 168;
+  h += 132;
+  const stamps = [...new Set(metrics.map((metric) => metricTimestamp(metric.as_of)))];
+  h += 28 + stamps.length * 32;
+  return h;
+}
+
+function measureSceneLayout(ctx, payload, sceneIndex) {
+  ensureFonts();
+  const persona = scenePersona(sceneIndex);
+  const mascot = mascotBox(payload, persona);
+  const headingBottom = 214;
+  const bandTop = Math.max(headingBottom, mascot.y + mascot.h) + 24;
+  const sub = subtitleCopy(payload, sceneIndex);
+  const subtitle = sub.ko ? measureBilingualCard(ctx, sub.ko, sub.en, 960) : null;
+  const bandBottom = subtitle ? subtitle.top - 24 : 1348;
+  const metrics = payload.youtube?.metrics;
+  const hasMetrics = Array.isArray(metrics) && metrics.length === 3;
+  const market = sceneIndex === 3 && hasMetrics;
+  const cardH = market
+    ? marketCardHeight(ctx, payload, metrics)
+    : textCardHeight(ctx, sceneKorean(payload.editorial, sceneIndex), 860).h + (sceneIndex === 5 ? 92 : 0);
+  const available = Math.max(cardH, bandBottom - bandTop);
+  const cardY = bandTop + Math.max(0, (available - cardH) / 2);
+  if (cardY + cardH > bandBottom + 1) throw new Error('쇼츠 카드가 자막 안전 영역을 넘습니다.');
+  return {
+    persona,
+    mascot,
+    heading: { x: 60, y: 150, w: 700, h: 64 },
+    card: { x: 60, y: cardY, w: 960, h: cardH },
+    subtitle: subtitle ? { x: 60, y: subtitle.top, w: 960, h: subtitle.h } : null,
+    market,
+  };
+}
+
+function drawTextCard(ctx, payload, sceneIndex, card) {
+  fillCard(ctx, card.x, card.y, card.w, card.h, 32);
+  const { fitted } = textCardHeight(ctx, sceneKorean(payload.editorial, sceneIndex), 860);
+  let cursor = card.y + 56 + fitted.size;
+  fitted.lines.forEach((lineText) => {
+    drawText(ctx, lineText, card.x + 40, cursor, fitted.size, 'ExtraBold', V2.ink, 860);
+    cursor += fitted.size * 1.28;
+  });
+  if (sceneIndex === 5) {
+    drawText(ctx, 'Telegram', card.x + 40, card.y + card.h - 78, 26, 'Bold', V2.orangeInk, 400);
+    drawText(ctx, '@coineasy_official', card.x + 40, card.y + card.h - 32, 36, 'ExtraBold', V2.ink, 700);
+  }
+}
+
+function drawMarketSceneCard(ctx, payload, metrics, card) {
+  fillCard(ctx, card.x, card.y, card.w, card.h, 32);
+  const left = card.x + 40;
+  let cursor = card.y + 36;
+  const context = compact(payload.editorial?.marketContext);
+  if (context) {
+    const fitted = fitText(ctx, formatTickerMentions(context), { size: 34, minSize: 26, maxWidth: 860, maxLines: 3 });
+    fitted.lines.forEach((lineText) => {
+      cursor += fitted.size;
+      drawText(ctx, lineText, left, cursor, fitted.size, 'Bold', V2.ink, 880);
+      cursor += fitted.size * 0.28;
+    });
+    cursor += 16;
+  }
+  const logoPad = drawTickerLogo(ctx, payload.assets, 'BTC', left, cursor, 48);
+  drawText(ctx, '$BTC', left + logoPad, cursor + 36, 30, 'Bold', V2.ink, 240);
+  cursor += 108;
+  drawText(ctx, displayMetricValue(metrics[0]), left + logoPad, cursor, 64, 'ExtraBold', V2.orange, 860 - logoPad);
+  cursor += 36;
+  line(ctx, left, cursor, card.w - 80, V2.line, 2);
+  cursor += 52;
+  const colW = 420;
   metrics.slice(1, 3).forEach((metric, index) => {
-    const rowY = rowTop + index * rowH;
-    line(ctx, x + 36, rowY, w - 72, V2.line, 2);
-    drawText(ctx, metric.label, x + 36, rowY + 58, 34, 'Bold', V2.ink, 360);
-    const value = displayMetricValue(metric);
-    font(ctx, 48, 'ExtraBold');
-    const right = x + w - 48 - (mascot && index === 1 ? 220 : 0);
-    const valueX = Math.max(x + 400, right - ctx.measureText(value).width);
-    drawText(ctx, value, valueX, rowY + 62, 48, 'ExtraBold', V2.orange, right - valueX);
-    drawText(ctx, `기준 ${metricTimestamp(metric.as_of)}`, x + 36, rowY + 108, 24, 'Medium', V2.muted, 420);
+    const x = left + index * colW;
+    drawText(ctx, metric.label, x, cursor, 28, 'Bold', V2.ink, 380);
+    drawText(ctx, metric.value, x, cursor + 48, 40, 'ExtraBold', V2.orange, 380);
   });
-  if (sourceLabel) drawText(ctx, sourceLabel, x + 36, y + h - 32, 26, 'Bold', V2.muted, 420);
-  if (mascot) drawMascotInCard(ctx, payload, persona, x, y, w, h, 210);
-}
-
-function drawSourceCard(ctx, payload, { x, y, w, h, persona, metrics = null }) {
-  fillCard(ctx, x, y, w, h, 32);
-  const hosts = sourceHosts(payload);
-  drawText(ctx, '공식 출처', x + 40, y + 78, 28, 'Bold', V2.orangeInk, 520);
-  const sourceSize = payload.editorial.sourceLabel.length > 12 ? 42 : 68;
-  drawText(ctx, payload.editorial.sourceLabel, x + 40, y + 168, sourceSize, 'ExtraBold', V2.ink, w - 300);
-  const date = String(payload.editorialDate || '').replaceAll('-', '.');
-  if (date) drawText(ctx, date, x + 40, y + 224, 30, 'Medium', V2.muted, 520);
-  hosts.forEach((host, index) => {
-    drawText(ctx, host, x + 40, y + 280 + index * 48, 30, 'Bold', V2.ink, w - 300);
+  cursor += 84;
+  const stamps = [...new Set(metrics.map((metric) => metricTimestamp(metric.as_of)))];
+  stamps.forEach((stamp) => {
+    drawText(ctx, `기준 ${stamp}`, left, cursor, 24, 'Medium', V2.muted, 860);
+    cursor += 32;
   });
-  if (Array.isArray(metrics) && metrics.length === 3 && h > 520) {
-    const blockTop = y + 360;
-    line(ctx, x + 40, blockTop, w - 80, V2.line, 2);
-    const logoPad = drawTickerLogo(ctx, payload.assets, 'BTC', x + 40, blockTop + 28, 48);
-    drawText(ctx, '$BTC', x + 40 + logoPad, blockTop + 64, 30, 'Bold', V2.ink, 240);
-    drawText(ctx, displayMetricValue(metrics[0]), x + 40, blockTop + 148, 64, 'ExtraBold', V2.orange, w - 300);
-    const rowTop = blockTop + 188;
-    const rowH = Math.max(88, (y + h - 36 - rowTop) / 2);
-    metrics.slice(1, 3).forEach((metric, index) => {
-      const rowY = rowTop + index * rowH;
-      line(ctx, x + 40, rowY, w - 280, V2.line, 2);
-      drawText(ctx, metric.label, x + 40, rowY + 52, 30, 'Bold', V2.ink, 360);
-      drawText(ctx, metric.value, x + 40, rowY + 104, 40, 'ExtraBold', V2.orange, 360);
-    });
-  }
-  drawMascotInCard(ctx, payload, persona, x, y, w, h, 230);
-}
-
-function drawMetricTiles(ctx, payload, metrics, { x, y, w, h, persona }) {
-  const gap = 18;
-  const tileH = (h - gap * 2) / 3;
-  metrics.forEach((metric, index) => {
-    const tileY = y + index * (tileH + gap);
-    fillCard(ctx, x, tileY, w, tileH, 28);
-    const ticker = metric.label === 'BTC' ? 'BTC' : null;
-    const mid = tileY + tileH / 2;
-    let labelX = x + 36;
-    if (ticker) labelX += drawTickerLogo(ctx, payload.assets, ticker, x + 36, mid - 48, 42);
-    drawText(ctx, ticker ? '$BTC' : metric.label, labelX, mid - 18, 30, 'Bold', V2.ink, 420);
-    drawText(ctx, displayMetricValue(metric), x + 36, mid + 52, 56, 'ExtraBold', V2.orange, w - 280);
-    drawText(ctx, `기준 ${metricTimestamp(metric.as_of)}`, x + 36, mid + 96, 22, 'Medium', V2.muted, 420);
-  });
-  drawMascotInCard(ctx, payload, persona, x, y + h - tileH, w, tileH, 150);
 }
 
 function drawScene(ctx, payload, sceneIndex) {
-  const e = payload.editorial;
-  const ko = sceneKorean(e, sceneIndex);
-  const en = englishSubtitle(e, sceneIndex, ko);
-  const persona = scenePersona(sceneIndex);
-  const metrics = payload.youtube?.metrics;
-  const hasMetrics = Array.isArray(metrics) && metrics.length === 3;
-  const subtitle = measureBilingualCard(ctx, ko, en, 960);
-  const cardBottom = subtitle.top - 24;
-
-  if (sceneIndex === 0) {
-    drawBlock(ctx, formatTickerMentions(e.headline), 60, 210, { size: 64, minSize: 40, maxWidth: 680, maxLines: 3 });
-    drawText(ctx, String(payload.editorialDate || '').replaceAll('-', '.'), 60, 400, 28, 'Medium', V2.muted, 680);
-    drawMascot(ctx, payload.assets, 740, 150, 270, persona);
-    if (hasMetrics) {
-      drawMarketCard(ctx, payload, metrics, {
-        x: 60, y: 440, w: 960, h: Math.max(520, cardBottom - 440), persona, sourceLabel: e.sourceLabel, mascot: false,
-      });
-    } else {
-      fillCard(ctx, 60, 440, 960, Math.max(520, cardBottom - 440), 28);
-      drawText(ctx, LABELS[0], 96, 530, 28, 'Bold', V2.orangeInk, 880);
-      drawBlock(ctx, formatTickerMentions(e.headline), 96, 620, { size: 48, minSize: 32, maxWidth: 860, maxLines: 4 });
-    }
-  } else if (sceneIndex === 5) {
-    drawText(ctx, LABELS[5], 60, 188, 28, 'Bold', V2.orangeInk);
-    const sourceH = 400;
-    drawSourceCard(ctx, payload, { x: 60, y: 220, w: 960, h: sourceH, persona, metrics: hasMetrics ? metrics : null });
-    // Closing CTA matches the existing YouTube description link.
-    drawText(ctx, 'Telegram', 60, 668, 28, 'Bold', V2.orangeInk);
-    drawText(ctx, '@coineasy_official', 60, 728, 48, 'ExtraBold');
-    if (hasMetrics) {
-      drawMarketCard(ctx, payload, metrics, {
-        x: 60, y: 760, w: 960, h: Math.max(240, cardBottom - 760), persona, sourceLabel: e.sourceLabel, mascot: false,
-      });
-    }
-  } else {
-    drawText(ctx, LABELS[sceneIndex], 60, 188, 28, 'Bold', V2.orangeInk);
-    if (!hasMetrics) throw new Error('검증된 시장 지표 3개가 필요합니다.');
-    const cardY = 224;
-    const cardH = Math.max(640, cardBottom - cardY);
-    // The approved sentence stays in the subtitle. Each scene uses the same
-    // episode's reviewed source or figures so the card is not a verbatim repeat.
-    if (sceneIndex === 1 || sceneIndex === 4) {
-      drawSourceCard(ctx, payload, { x: 60, y: cardY, w: 960, h: cardH, persona, metrics });
-    } else if (sceneIndex === 2) {
-      drawMetricTiles(ctx, payload, metrics, { x: 60, y: cardY, w: 960, h: cardH, persona });
-    } else {
-      drawMarketCard(ctx, payload, metrics, {
-        x: 60, y: cardY, w: 960, h: cardH, persona, sourceLabel: e.sourceLabel,
-      });
-    }
+  const layout = measureSceneLayout(ctx, payload, sceneIndex);
+  drawText(ctx, LABELS[sceneIndex], 60, 196, 32, 'Bold', V2.orangeInk, 680);
+  if (sceneIndex === 0 && payload.editorialDate) {
+    drawText(ctx, String(payload.editorialDate).replaceAll('-', '.'), 60, 236, 26, 'Medium', V2.muted, 680);
   }
-  drawBilingualCard(ctx, payload, ko, en, 60, 960);
+  drawMascot(ctx, payload.assets, layout.mascot.x, layout.mascot.y, layout.mascot.w, layout.persona);
+  if (layout.market) drawMarketSceneCard(ctx, payload, payload.youtube.metrics, layout.card);
+  else drawTextCard(ctx, payload, sceneIndex, layout.card);
+  const sub = subtitleCopy(payload, sceneIndex);
+  if (sub.ko) drawBilingualCard(ctx, payload, sub.ko, sub.en, 60, 960);
+  return layout;
 }
 
-function renderFrame(payload, seconds) {
+function renderV2Frame(payload, seconds) {
   ensureFonts();
   const canvas = createCanvas(CFG.VIDEO_WIDTH, CFG.VIDEO_HEIGHT);
   const ctx = canvas.getContext('2d');
@@ -451,7 +457,10 @@ function renderFrame(payload, seconds) {
   ctx.save(); ctx.globalAlpha = fade; ctx.translate(0, (1 - fade) * 24);
   drawScene(ctx, payload, sceneIndex); ctx.restore();
   line(ctx, 60, 1392, 960, V2.line, 2);
-  drawText(ctx, payload.privatePreview ? '비공개 렌더 검증용 · 가상 지표 · 공개 게시 금지' : '공식 출처·기준일은 설명란에서 확인하세요.', 60, 1428, 22, 'Medium', V2.muted, 700);
+  const sourceLine = payload.privatePreview
+    ? '비공개 렌더 검증용 · 가상 지표 · 공개 게시 금지'
+    : `${publisherName(payload) ? `출처 ${publisherName(payload)} · ` : ''}공식 출처·기준일은 설명란에서 확인하세요.`;
+  drawText(ctx, sourceLine, 60, 1428, 22, 'Medium', V2.muted, 780);
   drawText(ctx, '투자 조언 아님 · Not financial advice', 60, 1458, 22, 'Medium', V2.muted, 700);
   drawText(ctx, 'coineasy.xyz', 860, 1458, 22, 'Bold', V2.muted, 160);
   for (let index = 0; index < 6; index += 1) {
@@ -460,6 +469,17 @@ function renderFrame(payload, seconds) {
     else if (index === sceneIndex) line(ctx, 60 + index * 162, 1478, 146 * Math.min(1, sceneSeconds / SCENE_DURATIONS[index]), V2.orange, 6);
   }
   return canvas;
+}
+
+function renderFrame(payload, seconds) {
+  if (payload?.useLegacyRenderer) return renderLegacyFrame(payload, seconds);
+  try {
+    return renderV2Frame(payload, seconds);
+  } catch (error) {
+    if (!payload?.legacyAssets) throw error;
+    console.warn(`브랜드 v2 쇼츠 렌더 실패 — 이전 렌더러로 폴백: ${error.message}`);
+    return renderLegacyFrame({ ...payload, assets: payload.legacyAssets }, seconds);
+  }
 }
 
 function run(executable, args, timeout = 60000) {
@@ -549,8 +569,21 @@ async function generateEditorialShort(payload, options = {}) {
     schema_version: 1, owner: 'coineasy-editorial-renderer',
   }) + '\n');
   try {
-    const renderPayload = { ...payload, assets: await loadBrandAssets(), privatePreview: options.privatePreview === true };
-    // Check all six layouts before making TTS requests.
+    const renderPayload = {
+      ...payload,
+      assets: await loadBrandAssets(),
+      legacyAssets: await loadLegacyBrandAssets(),
+      privatePreview: options.privatePreview === true,
+    };
+    // Check all six layouts before making TTS requests. A v2 layout failure
+    // switches the whole short to the previous renderer.
+    try {
+      for (let index = 0; index < 6; index += 1) renderV2Frame(renderPayload, SCENE_STARTS[index] + 1);
+    } catch (error) {
+      console.warn(`브랜드 v2 쇼츠 렌더 실패 — 이전 렌더러로 폴백: ${error.message}`);
+      renderPayload.useLegacyRenderer = true;
+      renderPayload.assets = renderPayload.legacyAssets;
+    }
     for (let index = 0; index < 6; index += 1) {
       fs.writeFileSync(path.join(workDir, `scene-${index + 1}.png`), await renderFrame(renderPayload, SCENE_STARTS[index] + 1).encode('png'));
     }
@@ -573,4 +606,4 @@ async function generateEditorialShort(payload, options = {}) {
   }
 }
 
-export { generateEditorialShort, probeAudioDuration, renderFrame, loadBrandAssets, fitText, wrapText, metricTimestamp, englishSubtitle, mentionedTickers, formatTickerMentions };
+export { generateEditorialShort, probeAudioDuration, renderFrame, loadBrandAssets, fitText, wrapText, metricTimestamp, englishSubtitle, mentionedTickers, formatTickerMentions, measureSceneLayout };

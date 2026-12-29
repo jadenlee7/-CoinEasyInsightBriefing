@@ -10,7 +10,7 @@ import {
 } from './youtube-editorial-copy.js';
 import {
   fitText, wrapText, loadBrandAssets, renderFrame, metricTimestamp, generateEditorialShort,
-  englishSubtitle, mentionedTickers,
+  englishSubtitle, mentionedTickers, measureSceneLayout,
 } from './youtube-editorial-generator.js';
 import { rendererSmokeFixture } from './youtube-editorial-renderer-fixture.js';
 
@@ -80,5 +80,49 @@ test('native renderer draws six full-size private scenes with bundled fonts', as
     assert.equal(canvas.width, 1080);
     assert.equal(canvas.height, 1920);
     assert.ok((await canvas.encode('png')).length > 20000);
+  }
+});
+
+function boxesIntersect(a, b) {
+  if (!a || !b) return false;
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function episodeFixture({ long = false, market = true } = {}) {
+  const fixture = rendererSmokeFixture();
+  fixture.editorial.voiceoverSegmentsKo = [
+    '숫자 하나로 판단해도 될까요?',
+    '이 영상은 디자인을 확인하는 비공개 샘플입니다.',
+    '확인된 사실과 해석은 나누어 읽어야 합니다.',
+    '화면의 시장 지표는 테스트용 가상 수치입니다.',
+    '오늘은 원문의 날짜와 적용 대상을 확인하세요.',
+    '',
+  ];
+  fixture.editorial.voiceoverKo = fixture.editorial.voiceoverSegmentsKo.filter(Boolean).join(' ');
+  if (long) {
+    fixture.editorial.headline = '원화 스테이블코인 발행 요건과 이용자 보호 기준을 지금 확인해야 하는 이유';
+    fixture.editorial.fact = '발행 주체의 요건과 준비자산, 이용자 자산 분리 기준이 이번 확인의 핵심입니다.';
+    fixture.editorial.verdict = '방향은 공개됐지만 세부 시행 요건과 적용 시점은 아직 확정되지 않았습니다.';
+    fixture.editorial.marketContext = '비트코인 가격과 김치프리미엄, 공포탐욕 지수를 같은 기준 시각으로 함께 봅니다.';
+    fixture.editorial.action = '법안 원문과 시행일, 적용 대상을 확인한 뒤에 판단하세요.';
+    fixture.editorial.sourceCta = '공식 출처와 CoinEasy Telegram에서 원문과 기준일을 다시 확인하세요.';
+  }
+  if (!market) fixture.youtube.metrics = [];
+  return fixture;
+}
+
+test('editorial layout boxes keep mascot, cards and subtitles from intersecting', async () => {
+  const assets = await loadBrandAssets();
+  for (const fixture of [episodeFixture(), episodeFixture({ long: true }), episodeFixture({ market: false })]) {
+    fixture.assets = assets;
+    const ctx = createCanvas(1080, 1920).getContext('2d');
+    for (let sceneIndex = 0; sceneIndex < 6; sceneIndex += 1) {
+      const layout = measureSceneLayout(ctx, fixture, sceneIndex);
+      assert.equal(boxesIntersect(layout.mascot, layout.card), false, `scene ${sceneIndex + 1} mascot overlaps card`);
+      assert.equal(boxesIntersect(layout.mascot, layout.subtitle), false, `scene ${sceneIndex + 1} mascot overlaps subtitle`);
+      assert.equal(boxesIntersect(layout.card, layout.subtitle), false, `scene ${sceneIndex + 1} card overlaps subtitle`);
+      assert.ok(layout.mascot.y + layout.mascot.h <= layout.card.y, `scene ${sceneIndex + 1} mascot enters the card band`);
+      renderFrame(fixture, [1, 5, 11, 17, 23, 29][sceneIndex]);
+    }
   }
 });
