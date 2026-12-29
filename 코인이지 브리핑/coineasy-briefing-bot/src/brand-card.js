@@ -2,8 +2,9 @@
 // ==================
 // CoinEasy 브랜드 v3.2 카드 렌더러 (2026.12 Brand GuideBook)
 // 메인 오렌지 #FF6A00 · 서브 오렌지 #FF8A1F(상단 바·키커만) · 크림 #FFF8F0 · 잉크 #1A1714 · EN UTC 통일
-// 벤더링된 coineasy_brand/templates/korea_card.html.j2 (card_type='digest')를
+// 다이제스트 카드는 coineasy_brand/templates/digest_v2.html.j2 를
 // nunjucks로 렌더 → headless chromium(puppeteer-core)으로 1080×1350 PNG 캡처.
+// korea_card.html.j2 는 kimchi 등 레거시 브랜치용으로 보존.
 // 기존 figma-banner/canvas-banner 렌더러 및 kimchi 등 레거시 브랜치는 무수정 보존.
 
 import { existsSync } from 'fs';
@@ -32,7 +33,8 @@ export function resolveBrandDir() {
     '/app/coineasy_brand',
   ].filter(Boolean);
   for (const c of candidates) {
-    if (existsSync(path.join(c, 'templates', 'korea_card.html.j2'))) return c;
+    if (existsSync(path.join(c, 'templates', 'digest_v2.html.j2'))
+      || existsSync(path.join(c, 'templates', 'korea_card.html.j2'))) return c;
   }
   return null;
 }
@@ -50,12 +52,22 @@ function coinMonogram(symbol) {
   return (clean || '--').slice(0, 4);
 }
 
+export function coinDisplayName(symbol, name) {
+  const ticker = String(symbol || '').trim().toUpperCase();
+  const label = String(name || '').trim();
+  if (!label) return '';
+  if (label.toUpperCase() === ticker || label.toUpperCase() === `$${ticker}`) return '';
+  return label;
+}
+
 // 시스템 chromium 경로 (로컬 개발 폴백). 프로덕션은 아래 @sparticuz/chromium 사용.
 function resolveChromium() {
   const candidates = [
     process.env.PUPPETEER_EXECUTABLE_PATH,
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
+    '/usr/local/bin/google-chrome',
+    '/usr/bin/google-chrome',
     '/opt/pw-browsers/chromium',
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ].filter(Boolean);
@@ -283,6 +295,34 @@ export function digestDateLabel(lang, session, timestamp) {
   return `${m + 1}월 ${d}일 (${WEEKDAY_KO[w]}) ${isMorning ? '아침' : '저녁'}`;
 }
 
+export function digestHeaderTime(lang, timestamp) {
+  const kst = toKstDate(timestamp);
+  const y = kst.getUTCFullYear();
+  const m = kst.getUTCMonth();
+  const d = kst.getUTCDate();
+  const hh = pad2(kst.getUTCHours());
+  const mm = pad2(kst.getUTCMinutes());
+  if (lang === 'en') return `${MONTH_EN[m]} ${d}, ${y} · ${hh}:${mm} KST`;
+  return `${y}년 ${m + 1}월 ${d}일 · ${hh}:${mm} KST`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function accentHeadlineHtml(headline, accent) {
+  const text = String(headline || '');
+  const mark = String(accent || '');
+  const escaped = escapeHtml(text);
+  if (!mark || mark === '--' || mark === '$--' || !text.includes(mark)) return escaped;
+  const escapedMark = escapeHtml(mark);
+  return escaped.replace(escapedMark, `<span class="accent">${escapedMark}</span>`);
+}
+
 function sameObservedMinute(a, b) {
   if (!a || !b) return false;
   const da = new Date(a);
@@ -426,6 +466,39 @@ function buildHeroCopy(data, kr) {
   return { headline, subtitle, enSub };
 }
 
+export const DIGEST_V2_CHARACTERS = Object.freeze([
+  '12_narrative_tv.png',
+  '01_nansen_smart_money.png',
+  '07_daily_brief.png',
+  '08_macro_explainer.png',
+]);
+
+export function selectDigestEasyBoy(btc, hasFg, fgNum, session, brandDir) {
+  const btcChg = btc ? parseFloat(btc.change24h) : NaN;
+  let candidate = '07_daily_brief.png';
+  let alt = 'EasyBoy Daily Brief';
+  if (!isNaN(btcChg) && btcChg >= 4.0) {
+    candidate = '12_narrative_tv.png';
+    alt = 'EasyBoy Rally';
+  } else if ((!isNaN(btcChg) && btcChg >= 1.8 && (!hasFg || fgNum >= 45)) || (hasFg && fgNum >= 60)) {
+    candidate = '12_narrative_tv.png';
+    alt = 'EasyBoy Rally';
+  } else if (!isNaN(btcChg) && btcChg > 0 && hasFg && fgNum <= 30) {
+    candidate = '01_nansen_smart_money.png';
+    alt = 'EasyBoy Smart Money';
+  } else if (session?.type === 'morning') {
+    candidate = '07_daily_brief.png';
+    alt = 'EasyBoy Daily Brief';
+  } else if (session?.type === 'evening' || (hasFg && fgNum > 30)) {
+    candidate = '08_macro_explainer.png';
+    alt = 'EasyBoy Macro Explainer';
+  }
+  if (brandDir && existsSync(path.join(brandDir, 'assets', 'brand', candidate))) {
+    return { file: candidate, alt };
+  }
+  return { file: '07_daily_brief.png', alt: 'EasyBoy Daily Brief' };
+}
+
 // ─── digest v3 컨텍스트 빌더 ───────────────────────────
 export function buildDigestCtx(data, session, lang, _quote) {
   // KO/EN split: only lang === 'en' is the English card. 'kr' and any other value stay Korean.
@@ -448,6 +521,7 @@ export function buildDigestCtx(data, session, lang, _quote) {
     return {
       symbol: sym,
       name: kr ? MAJOR_NAMES_KO[sym] : (c?.name || MAJOR_NAMES_EN[sym]),
+      display_name: coinDisplayName(sym, kr ? MAJOR_NAMES_KO[sym] : (c?.name || MAJOR_NAMES_EN[sym])),
       logo_file: logoFile,
       logo_data_uri: logoDataUri,
       monogram: coinMonogram(sym),
@@ -675,33 +749,6 @@ export function buildDigestCtx(data, session, lang, _quote) {
     sourcesEn = `Sources: Upbit · Binance · CoinGecko · CoinMarketCap · card body ${obs.short} · Upbit volume [Needs check]`;
   }
 
-function selectDigestEasyBoy(btc, hasFg, fgNum, session, brandDir) {
-  const btcChg = btc ? parseFloat(btc.change24h) : NaN;
-  let candidate = 'easyboy-2026-reading.png';
-  let alt = 'EasyBoy Reading';
-  if (!isNaN(btcChg) && btcChg >= 4.0) {
-    candidate = 'easyboy-2026-btc.png';
-    alt = 'EasyBoy Bitcoin Rally';
-  } else if ((!isNaN(btcChg) && btcChg >= 1.8 && (!hasFg || fgNum >= 45)) || (hasFg && fgNum >= 60)) {
-    candidate = 'easyboy-2026-run.png';
-    alt = 'EasyBoy Running';
-  } else if (!isNaN(btcChg) && btcChg > 0 && hasFg && fgNum <= 30) {
-    candidate = 'easyboy-2026-detective.png';
-    alt = 'EasyBoy Market Detective';
-  } else if (session?.type === 'morning') {
-    // 새 컷(2026-12-22): 아침 브리핑은 뉴스 앵커
-    candidate = 'easyboy-2026-anchor.png';
-    alt = 'EasyBoy Morning News Anchor';
-  } else if (hasFg && fgNum > 30) {
-    candidate = 'easyboy-2026-scientist.png';
-    alt = 'EasyBoy Research';
-  }
-  if (brandDir && existsSync(path.join(brandDir, 'assets', 'brand', candidate))) {
-    return { file: candidate, alt };
-  }
-  return { file: 'easyboy-2026-reading.png', alt: 'EasyBoy Reading' };
-}
-
   const easyboyPose = selectDigestEasyBoy(btc, hasFg, fgNum, session, brandDir);
 
   return {
@@ -711,12 +758,26 @@ function selectDigestEasyBoy(btc, hasFg, fgNum, session, brandDir) {
     card_h: 1350,
     easyboy_file: easyboyPose.file,
     easyboy_alt: easyboyPose.alt,
-    headline_px: kr ? 43 : 41,
-    subtitle_px: 20,
+    headline_px: kr ? 44 : 46,
+    subtitle_px: 21,
     period_w: kr ? 46 : 30,
     badge_flag: false,
     series: kr ? '데일리 브리핑' : 'DAILY BRIEFING',
+    series_pill: kr ? '코인이지 데일리 · 마켓 브리프' : 'COINEASY DAILY · MARKET BRIEF',
     date_label: digestDateLabel(lang, session, data?.timestamp),
+    header_time: digestHeaderTime(lang, data?.timestamp),
+    headline_html: accentHeadlineHtml(hero.headline, btc ? fmtUsd(btc.price, kr) : ''),
+    kimchi_kpi_label: kr ? '김치 프리미엄' : 'Kimchi premium',
+    kimchi_kpi_note: kimchi?.krwRate
+      ? `${kimchiTag} · FX ₩${kimchi.krwRate}/USDT`
+      : kimchiTag,
+    fng_kpi_label: kr ? '공포·탐욕' : 'Fear & Greed',
+    fng_kpi_value: hasFg ? `${fgNum} / 100` : '--',
+    left_kpi_label: leftPanelMode === 'etf'
+      ? (kr ? '미국 현물 ETF' : 'US spot ETF flow')
+      : (kr ? '원화 24시간 거래대금' : 'KRW 24h volume'),
+    trend_kpi_label: kr ? '한국 트렌딩 · 24시간' : 'Trending in Korea · 24h',
+    footer_handle: '@Coiniseasy · coineasy.xyz',
     obs_label: kr ? '조회 시각 기준 (KST)' : 'Observed at (UTC)',
     obs_time: obs.full,
     kicker: kr ? `코인이지 데일리 · ${sessionWordKo}` : 'COINEASY DAILY · MARKET BRIEF',
@@ -767,14 +828,57 @@ function selectDigestEasyBoy(btc, hasFg, fgNum, session, brandDir) {
 }
 
 // ─── 템플릿 렌더 → PNG ────────────────────────────────
-export async function renderKoreaCard(ctx) {
+async function fitDigestLayout(page) {
+  await page.evaluate(() => {
+    const shrink = (el, minPx) => {
+      if (!el) return;
+      let size = parseFloat(getComputedStyle(el).fontSize);
+      const overflowed = () => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
+      while (overflowed() && size > minPx) {
+        size -= 1;
+        el.style.fontSize = `${size}px`;
+      }
+    };
+    const lineCount = (el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length;
+    };
+    const lastLineWords = (el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const rects = [...range.getClientRects()];
+      if (rects.length < 2) return 2;
+      const lastTop = rects[rects.length - 1].top;
+      return rects.filter((rect) => Math.abs(rect.top - lastTop) < 2).length;
+    };
+    const balance = (el) => {
+      if (!el) return;
+      const words = el.textContent.trim().split(/\s+/);
+      if (words.length < 3 || lineCount(el) < 2 || lastLineWords(el) > 1) return;
+      const html = el.innerHTML;
+      const lastSpace = html.lastIndexOf(' ');
+      if (lastSpace < 0) return;
+      const prevSpace = html.lastIndexOf(' ', lastSpace - 1);
+      if (prevSpace < 0) return;
+      el.innerHTML = `${html.slice(0, prevSpace)}<br>${html.slice(prevSpace + 1)}`;
+    };
+    shrink(document.querySelector('.headline'), 30);
+    shrink(document.querySelector('.subtitle'), 16);
+    balance(document.querySelector('.headline'));
+    balance(document.querySelector('.subtitle'));
+    document.querySelectorAll('.m-name, .m-price, .mm .val').forEach((el) => shrink(el, 13));
+  });
+}
+
+export async function renderKoreaCard(ctx, templateName = 'korea_card.html.j2') {
   const brandDir = resolveBrandDir();
   if (!brandDir) throw new Error('coineasy_brand 디렉토리를 찾을 수 없음 (COINEASY_BRAND_DIR 확인)');
 
   const launchCfg = await resolveLaunch();
   if (!launchCfg) throw new Error('chromium 실행 파일을 찾을 수 없음 (@sparticuz/chromium 또는 COINEASY_CHROMIUM_PATH 확인)');
 
-  const tplPath = path.join(brandDir, 'templates', 'korea_card.html.j2');
+  const tplPath = path.join(brandDir, 'templates', templateName);
   const tpl = await readFile(tplPath, 'utf8');
   const env = new nunjucks.Environment(null, { autoescape: true });
   const html = env.renderString(tpl, {
@@ -815,6 +919,7 @@ export async function renderKoreaCard(ctx) {
     });
     await page.goto(pathToFileURL(tmpHtml).href, { waitUntil: 'networkidle0', timeout: 30000 });
     await page.evaluateHandle('document.fonts.ready');
+    if (templateName === 'digest_v2.html.j2') await fitDigestLayout(page);
     const buf = await page.screenshot({ type: 'png' });
     return Buffer.from(buf);
   } finally {
@@ -831,5 +936,5 @@ export async function renderDigestCard(data, session, lang = 'kr') {
   }
   await hydrateOfficialCoinLogos(data, { brandDir: resolveBrandDir() });
   const ctx = buildDigestCtx(data, session, lang, null);
-  return renderKoreaCard(ctx);
+  return renderKoreaCard(ctx, 'digest_v2.html.j2');
 }

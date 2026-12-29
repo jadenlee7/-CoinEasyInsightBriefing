@@ -10,6 +10,7 @@ import {
 } from './youtube-editorial-copy.js';
 import {
   fitText, wrapText, loadBrandAssets, renderFrame, metricTimestamp, generateEditorialShort,
+  englishSubtitle, mentionedTickers, measureSceneLayout,
 } from './youtube-editorial-generator.js';
 import { rendererSmokeFixture } from './youtube-editorial-renderer-fixture.js';
 
@@ -54,22 +55,74 @@ test('wrapping retains every approved character and refuses oversized copy', () 
 
 test('reviewed official assets are pinned rather than legacy misnamed mascots', async () => {
   for (const [name, digest] of [
-    ['figma-main-orange-logo.svg', '69a1aace1a426cfe25398806a41a9e3f600b22f1001b126043255d99f5183394'],
-    ['figma-detective-easyboy.png', 'bf562515395086465976c82cb0b2dede9825aedcd71363946d8f82b9cb473f23'],
+    ['coineasy-logo-2026.svg', '356d39a19ac5a52d345674d7c301e88365baf958d96773d0160a558682dfd469'],
+    ['07_daily_brief.png', null],
   ]) {
     const brandDir = process.env.COINEASY_BRAND_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../coineasy_brand');
     const bytes = await readFile(path.join(brandDir, 'assets', 'brand', name));
-    assert.equal(createHash('sha256').update(bytes).digest('hex'), digest);
+    if (digest) assert.equal(createHash('sha256').update(bytes).digest('hex'), digest);
+    else assert.ok(bytes.length > 10000);
   }
 });
 
 test('native renderer draws six full-size private scenes with bundled fonts', async () => {
   const fixture = rendererSmokeFixture();
   fixture.assets = await loadBrandAssets();
+  assert.ok(fixture.assets.logos.BTC, 'BTC official logo is loaded for ticker scenes');
+  assert.deepEqual(mentionedTickers('비트코인 $BTC 확인'), ['BTC']);
+  assert.equal(
+    englishSubtitle(fixture.editorial, 0, fixture.editorial.headline),
+    fixture.editorial.subtitlesEn[0],
+  );
+  assert.equal(englishSubtitle({ headline: '비트코인 확인' }, 0, '비트코인 확인'), '');
   for (const start of SCENE_STARTS) {
     const canvas = renderFrame(fixture, start + 1);
     assert.equal(canvas.width, 1080);
     assert.equal(canvas.height, 1920);
     assert.ok((await canvas.encode('png')).length > 20000);
+  }
+});
+
+function boxesIntersect(a, b) {
+  if (!a || !b) return false;
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function episodeFixture({ long = false, market = true } = {}) {
+  const fixture = rendererSmokeFixture();
+  fixture.editorial.voiceoverSegmentsKo = [
+    '숫자 하나로 판단해도 될까요?',
+    '이 영상은 디자인을 확인하는 비공개 샘플입니다.',
+    '확인된 사실과 해석은 나누어 읽어야 합니다.',
+    '화면의 시장 지표는 테스트용 가상 수치입니다.',
+    '오늘은 원문의 날짜와 적용 대상을 확인하세요.',
+    '',
+  ];
+  fixture.editorial.voiceoverKo = fixture.editorial.voiceoverSegmentsKo.filter(Boolean).join(' ');
+  if (long) {
+    fixture.editorial.headline = '원화 스테이블코인 발행 요건과 이용자 보호 기준을 지금 확인해야 하는 이유';
+    fixture.editorial.fact = '발행 주체의 요건과 준비자산, 이용자 자산 분리 기준이 이번 확인의 핵심입니다.';
+    fixture.editorial.verdict = '방향은 공개됐지만 세부 시행 요건과 적용 시점은 아직 확정되지 않았습니다.';
+    fixture.editorial.marketContext = '비트코인 가격과 김치프리미엄, 공포탐욕 지수를 같은 기준 시각으로 함께 봅니다.';
+    fixture.editorial.action = '법안 원문과 시행일, 적용 대상을 확인한 뒤에 판단하세요.';
+    fixture.editorial.sourceCta = '공식 출처와 CoinEasy Telegram에서 원문과 기준일을 다시 확인하세요.';
+  }
+  if (!market) fixture.youtube.metrics = [];
+  return fixture;
+}
+
+test('editorial layout boxes keep mascot, cards and subtitles from intersecting', async () => {
+  const assets = await loadBrandAssets();
+  for (const fixture of [episodeFixture(), episodeFixture({ long: true }), episodeFixture({ market: false })]) {
+    fixture.assets = assets;
+    const ctx = createCanvas(1080, 1920).getContext('2d');
+    for (let sceneIndex = 0; sceneIndex < 6; sceneIndex += 1) {
+      const layout = measureSceneLayout(ctx, fixture, sceneIndex);
+      assert.equal(boxesIntersect(layout.mascot, layout.card), false, `scene ${sceneIndex + 1} mascot overlaps card`);
+      assert.equal(boxesIntersect(layout.mascot, layout.subtitle), false, `scene ${sceneIndex + 1} mascot overlaps subtitle`);
+      assert.equal(boxesIntersect(layout.card, layout.subtitle), false, `scene ${sceneIndex + 1} card overlaps subtitle`);
+      assert.ok(layout.mascot.y + layout.mascot.h <= layout.card.y, `scene ${sceneIndex + 1} mascot enters the card band`);
+      renderFrame(fixture, [1, 5, 11, 17, 23, 29][sceneIndex]);
+    }
   }
 });

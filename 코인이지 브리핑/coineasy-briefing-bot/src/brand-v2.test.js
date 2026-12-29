@@ -17,7 +17,7 @@ const {
   MAX_LINE_LEN,
   MAX_TOTAL_LEN,
 } = await import('./social-composer.js');
-const { buildDigestCtx, fngNeedle, fmtEtfFlow, fmtPct, fmtPrice, fmtUsdKo, fmtUpbitVolumeKo, fmtUpbitVolumeEn, resolveBrandDir } = await import('./brand-card.js');
+const { buildDigestCtx, fngNeedle, fmtEtfFlow, fmtPct, fmtPrice, fmtUsdKo, fmtUpbitVolumeKo, fmtUpbitVolumeEn, resolveBrandDir, digestHeaderTime, selectDigestEasyBoy, DIGEST_V2_CHARACTERS } = await import('./brand-card.js');
 const { fetchUpbitKrwVolumeTop } = await import('./upbit-volume.js');
 const { hydrateOfficialCoinLogos, resolveBundledCoinLogoFile } = await import('./coin-logos.js');
 
@@ -156,6 +156,9 @@ test('digest v3 ctx: KR 매핑 (형식 B · KST 시각 · ETF 기본 · BTC 변�
   assert.equal(ctx.obs_label, '조회 시각 기준 (KST)');
   assert.equal(ctx.obs_time, '2026.11.28 (토) 18:00');
   assert.equal(ctx.kicker, '코인이지 데일리 · 저녁 시황');
+  assert.equal(ctx.header_time, '2026년 11월 28일 · 18:00 KST');
+  assert.equal(ctx.series_pill, '코인이지 데일리 · 마켓 브리프');
+  assert.equal(ctx.easyboy_file, '08_macro_explainer.png');
   assert.match(ctx.src_line, /조회 11\/28 18:00 KST$/);
   assert.equal(ctx.headline, '비트코인 5만 9,521달러, 극단적 공포 속 하락');
   assert.equal(ctx.major_rows[0].price, '5만 9,521달러');
@@ -184,9 +187,10 @@ test('digest v3 ctx: EN 매핑 (한글 없음 · 달러 표기 유지 · 전체 
   assert.equal(ctx.obs_label, 'Observed at (UTC)');
   assert.equal(ctx.obs_time, 'Nov 28, 2026 · 09:00');
   assert.equal(ctx.date_label, 'Nov 28 (Sat) 09:00 UTC');
+  assert.equal(ctx.header_time, 'Nov 28, 2026 · 18:00 KST');
   assert.equal(ctx.kicker, 'COINEASY DAILY · MARKET BRIEF');
   assert.match(ctx.src_line, /Nov 28, 09:00 UTC$/);
-  assert.ok(!JSON.stringify(ctx).includes('KST'), 'EN ctx must not leak KST');
+  assert.equal(digestHeaderTime('en', fixture.timestamp), 'Nov 28, 2026 · 18:00 KST');
   assert.equal(ctx.headline, 'Bitcoin slips to $59,521 in extreme fear');
   assert.equal(ctx.major_rows[0].price, '$59,521');
   assert.equal(ctx.kimchi_tag, 'Near parity');
@@ -228,7 +232,7 @@ test('digest v3 ctx: ETF 미수신 시 업비트 거래대금 폴백 및 EN UTC 
   assert.match(en.left_basis, /Nov 30, 14:51 UTC/);
   assert.match(en.src_line, /card body Nov 28, 09:00 UTC/);
   assert.match(en.src_line, /Upbit volume Nov 30, 14:51 UTC/);
-  assert.ok(!JSON.stringify(en).includes('KST'), 'EN fallback must not leak KST');
+  assert.match(en.header_time, /KST$/);
   assert.ok(!/[가-힣]/.test(JSON.stringify(en)), 'EN ctx has no Korean');
 
   const sameMinute = buildDigestCtx({
@@ -314,14 +318,10 @@ function assertNoKoreanEnglishSummary(ctx) {
 
 test('digest v3: 한국어 카드는 부제 아래 영어 요약이 없고, 영어 카드 요약은 subtitle에 남는다', async () => {
   const brandDir = resolveBrandDir();
-  const tpl = await readFile(path.join(brandDir, 'templates', 'korea_card.html.j2'), 'utf8');
-  const digestBody = tpl.slice(tpl.indexOf("card_type == 'digest'"), tpl.indexOf('{% else %}'));
-  assert.match(digestBody, /justify-content:\s*space-between/);
-  assert.ok(!digestBody.includes('en_sub'), 'digest template no longer prints the English summary slot');
-  assert.ok(!digestBody.includes('en-sub'), 'digest template has no English-summary class or spacer');
-  const hero = digestBody.slice(digestBody.indexOf('class="hero-copy"'), digestBody.indexOf('class="easyboy"'));
-  assert.match(hero, /<p class="subtitle">\{\{ subtitle \}\}<\/p>\s*<\/div>/);
-  assert.ok(!/spacer|flex-grow:\s*1/i.test(hero), 'hero does not keep an empty spacer where the English line was');
+  const tpl = await readFile(path.join(brandDir, 'templates', 'digest_v2.html.j2'), 'utf8');
+  assert.ok(!tpl.includes('en_sub'), 'digest template no longer prints the English summary slot');
+  assert.ok(!tpl.includes('en-sub'), 'digest template has no English-summary class or spacer');
+  assert.match(tpl, /<p class="subtitle">\{\{ subtitle \}\}<\/p>/);
 
   const env = new nunjucks.Environment(null, { autoescape: true });
   const upbitData = { ...fixture, etf: null, upbitVolume };
@@ -346,9 +346,9 @@ test('digest v3: 한국어 카드는 부제 아래 영어 요약이 없고, 영�
   assert.equal(en.headline, 'Bitcoin slips to $59,521 in extreme fear');
   const enHtml = env.renderString(tpl, { assets: 'file:///assets', ...en });
   assert.match(enHtml, /All five major assets fell over 24h while Korea traded in line with global prices\./);
-  assert.match(enHtml, /Bitcoin slips to \$59,521 in extreme fear/);
+  assert.match(enHtml, /Bitcoin slips to <span class="accent">\$59,521<\/span> in extreme fear/);
   assert.ok(!enHtml.includes('class="en-sub"'));
-  assert.ok(!/[가-힣]/.test(enHtml), 'EN render has no Korean');
+  assert.ok(!/[가-힣]/.test(enHtml.replace(/Pretendard/g, '')), 'EN render has no Korean');
 
   const allUp = {
     ...fixture,
@@ -394,24 +394,23 @@ test('digest v3: 한국어 카드는 부제 아래 영어 요약이 없고, 영�
 test('템플릿: digest v3 브랜치 렌더 결과 브랜드 가이드북 규약 준수', async () => {
   const brandDir = resolveBrandDir();
   assert.ok(brandDir, 'coineasy_brand 디렉토리 존재');
-  const tpl = await readFile(path.join(brandDir, 'templates', 'korea_card.html.j2'), 'utf8');
+  const tpl = await readFile(path.join(brandDir, 'templates', 'digest_v2.html.j2'), 'utf8');
   const env = new nunjucks.Environment(null, { autoescape: true });
   const ctx = buildDigestCtx(fixture, session, 'kr', null);
   const html = env.renderString(tpl, { assets: 'file:///assets', ...ctx });
   assert.match(html, /coineasy-logo-2026\.svg/);
-  assert.match(html, /easyboy-2026-reading\.png/);
+  assert.match(html, /08_macro_explainer\.png/);
   assert.match(html, /Pretendard-ExtraBold\.otf/);
   assert.match(html, /#FF6A00/);
-  assert.match(html, /#FF8A1F/);
-  assert.match(html, /#FFF8F0/);
+  assert.match(html, /#FFF8EF/);
   assert.match(html, /#07823F/);
   assert.match(html, /#DF303C/);
-  assert.equal((html.match(/var\(--sub-orange\)/g) || []).length, 2);
   assert.match(html, /5만 9,521달러/);
   assert.match(html, /0\.9392달러/);
   assert.match(html, /3억 8,900만 달러/);
   assert.match(html, /조회 11\/28 18:00 KST/);
   assert.match(html, /투자 조언 아님/);
+  assert.match(html, /\$BTC/);
   assert.ok(!html.includes('#F7931A'), 'digest card does not use bitcoin orange as a brand color');
   assert.ok(html.includes('/coins/btc.png'), 'verified coin logos render cleanly');
   assert.ok(!html.includes('$59,521'), 'KO card does not use the English price format');
@@ -419,11 +418,11 @@ test('템플릿: digest v3 브랜치 렌더 결과 브랜드 가이드북 규약
   const fallbackCtx = buildDigestCtx({ ...fixture, etf: null, upbitVolume }, session, 'en', null);
   const fallbackHtml = env.renderString(tpl, { assets: 'file:///assets', ...fallbackCtx });
   assert.match(fallbackHtml, /upbit-wordmark\.svg/);
-  assert.match(fallbackHtml, /Observed at \(UTC\)/);
-  assert.match(fallbackHtml, /Nov 28, 2026 · 09:00/);
-  assert.ok(!fallbackHtml.includes('KST'), 'EN rendered HTML has zero KST');
+  assert.match(fallbackHtml, /Nov 28, 2026 · 18:00 KST/);
+  assert.match(fallbackHtml, /KRW 24h volume/);
   assert.ok(!html.includes('easyboy_bull.png'), 'no legacy 2D pixel bull');
   assert.ok(!html.includes('easyboy_bear.png'), 'no legacy 2D pixel bear');
+  assert.ok(!html.includes('easyboy-2026-'), 'digest card uses only Muse 2.0 v2 characters');
   assert.ok(!html.includes('Binance CEX'), 'no CEX in DeFi movers');
   assert.ok(!/GTM Agency/i.test(html), 'no banned slogan');
   const logo = await readFile(path.join(brandDir, 'assets/brand/coineasy-logo-2026.svg'), 'utf8');
@@ -516,26 +515,53 @@ test('공식 코인 로고 하이드레이터: 로컬 미번들 종목(EUL·EVAA
   assert.match(enCtx.trend_rows[1].logo_data_uri, /^data:image\/png;base64,/);
   assert.equal(enCtx.trend_rows[2].logo_file, 'pengu.png');
 
-  const tpl = await readFile(path.join(brandDir, 'templates', 'korea_card.html.j2'), 'utf8');
+  const tpl = await readFile(path.join(brandDir, 'templates', 'digest_v2.html.j2'), 'utf8');
   const env = new nunjucks.Environment(null, { autoescape: true });
   const html = env.renderString(tpl, { assets: 'file:///assets', ...enCtx });
   assert.equal((html.match(/<img class="coin-logo/g) || []).length, 11);
   assert.equal((html.match(/<span class="coin-badge/g) || []).length, 0);
 
-  // 시황·세션별 3D 피그마 이지보이 다양화 및 검증된 공식 @계정 추출 확인
   const { composeVerifiedMentionsFromText } = await import('./social-composer.js');
   const morningWaveCtx = buildDigestCtx({ ...fixture, market: [{ symbol: 'BTC', name: 'Bitcoin', price: 61000, change24h: '0.4' }], fearGreed: { value: '48', label: 'Neutral' } }, { type: 'morning' }, 'en', null);
-  assert.equal(morningWaveCtx.easyboy_file, 'easyboy-2026-anchor.png');
+  assert.equal(morningWaveCtx.easyboy_file, '07_daily_brief.png');
 
   const fearReboundCtx = buildDigestCtx({ ...fixture, market: [{ symbol: 'BTC', name: 'Bitcoin', price: 60840, change24h: '2.29' }], fearGreed: { value: '11', label: 'Extreme Fear' } }, { type: 'evening' }, 'en', null);
-  assert.equal(fearReboundCtx.easyboy_file, 'easyboy-2026-detective.png');
+  assert.equal(fearReboundCtx.easyboy_file, '01_nansen_smart_money.png');
 
   const bullRunCtx = buildDigestCtx({ ...fixture, market: [{ symbol: 'BTC', name: 'Bitcoin', price: 64000, change24h: '2.8' }], fearGreed: { value: '62', label: 'Greed' } }, { type: 'morning' }, 'en', null);
-  assert.equal(bullRunCtx.easyboy_file, 'easyboy-2026-run.png');
+  assert.equal(bullRunCtx.easyboy_file, '12_narrative_tv.png');
+  assert.ok(DIGEST_V2_CHARACTERS.includes(selectDigestEasyBoy(null, false, 50, { type: 'evening' }, brandDir).file));
 
   const sampleDigestText = composeEnglishDigest(sampleData, session);
   const mentions = composeVerifiedMentionsFromText(sampleDigestText);
   assert.equal(mentions, 'Ecosystems in focus: @Official_Upbit @eulerfinance @Tether_to @pudgypenguins');
+});
+
+test('digest v2: 긴 헤드라인과 긴 토큰 이름을 자르지 않고 템플릿에 남긴다', async () => {
+  const brandDir = resolveBrandDir();
+  const tpl = await readFile(path.join(brandDir, 'templates', 'digest_v2.html.j2'), 'utf8');
+  const env = new nunjucks.Environment(null, { autoescape: true });
+  const longName = 'World Liberty Financial Governance Token';
+  const data = {
+    ...fixture,
+    etf: null,
+    upbitVolume,
+    trending: [
+      { symbol: 'WLFI', name: longName, priceChange24h: '-51.74' },
+      { symbol: 'USD1', name: 'USD1', priceChange24h: '-0.41' },
+      { symbol: 'BTC', name: 'Bitcoin', priceChange24h: '-3.55' },
+    ],
+  };
+  const en = buildDigestCtx(data, session, 'en', null);
+  en.headline = 'Bitcoin slips to $59,521 in extreme fear after a long overnight selloff across majors';
+  en.headline_html = en.headline;
+  en.subtitle = 'All five major assets fell over 24h while Korea traded in line with global prices and liquidity stayed thin.';
+  const html = env.renderString(tpl, { assets: 'file:///assets', ...en });
+  assert.match(html, /Bitcoin slips to \$59,521 in extreme fear after a long overnight selloff across majors/);
+  assert.ok(!html.includes('World Liberty Financial Governance Token'), 'bottom pair drops long token names');
+  assert.match(html, /\$WLFI/);
+  assert.ok(!html.includes('$XRP</span>\n          <span class="m-name">XRP</span>'), 'majors hide a name that only repeats the ticker');
+  assert.ok(html.includes('keep-all'));
 });
 
 test('시황 시점 안내: 한국 시간대와 요일에 맞는다', () => {

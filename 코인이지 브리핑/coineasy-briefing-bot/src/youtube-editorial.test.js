@@ -62,8 +62,21 @@ test('editorial header uses the official transparent Main Orange wordmark', asyn
     new URL('../../../coineasy_brand/assets/brand/figma-main-orange-logo.svg', import.meta.url),
   );
 
-  assert.match(generator, /loadImage\(path\.join\(BRAND_ASSET_DIR, 'figma-main-orange-logo\.svg'\)\)/);
-  assert.doesNotMatch(generator, /loadImage\(path\.join\(BRAND_ASSET_DIR, 'logo_ink\.png'\)\)/);
+  assert.match(generator, /loadImage\(path\.join\(BRAND_ASSET_DIR, 'coineasy-logo-2026\.svg'\)\)/);
+  assert.match(generator, /07_daily_brief\.png/);
+  assert.doesNotMatch(generator, /figma-detective-easyboy\.png/);
+  assert.doesNotMatch(generator, /imageSmoothingEnabled = false/);
+  assert.match(generator, /@coineasy_official/);
+  assert.doesNotMatch(generator, /@coiniseasy/);
+  assert.match(generator, /if \(payload\.privatePreview\) drawText\(ctx, '검토용 미리보기'/);
+  assert.match(generator, /payload\.privatePreview\s*\n\s*\? '비공개 렌더 검증용/);
+  const official = await readFile(
+    new URL('../../../coineasy_brand/assets/brand/coineasy-logo-2026.svg', import.meta.url),
+  );
+  assert.equal(
+    createHash('sha256').update(official).digest('hex'),
+    '356d39a19ac5a52d345674d7c301e88365baf958d96773d0160a558682dfd469',
+  );
   assert.equal(
     createHash('sha256').update(logo).digest('hex'),
     '69a1aace1a426cfe25398806a41a9e3f600b22f1001b126043255d99f5183394',

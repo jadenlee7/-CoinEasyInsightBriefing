@@ -9,10 +9,11 @@
   `coineasy:youtube:article-handoff:YYYY-MM-DD` in shared Redis.
 - Format: one claim, one verified fact, why it matters, three market context
   values, one action, and the original source.
-- Brand: `#FFFBF6`, `#FF6B17`, approved pink-to-peach gradient, official
-  wordmark (Figma `28747:92`), the brown-hat detective EasyBoy (`30401:1957`),
-  and bundled licensed Pretendard 1.3.9. Flat editorial typography follows the
-  reviewed preview; legacy misnamed analyst/detective images are not used.
+- Brand: Muse 2.0 v2 cream `#FFF8EF`, orange top bar `#FF6A00`, official
+  CoinEasy wordmark, EasyBoy `07_daily_brief`, white rounded fact cards, paired
+  KO/EN subtitles, and bundled licensed Pretendard 1.3.9. The closing Telegram
+  handle stays `@coineasy_official` because that scene points at the chat used
+  in the YouTube description, not the `@coiniseasy` announcement channel.
 - Safety: no daily-brief, live-price, recent-pack, or old-video fallback exists.
   Redis stores a persistent no-TTL claim before work and a persistent no-TTL
   receipt after success. Once the external upload request begins, any error is
